@@ -6,6 +6,30 @@ interpretation. Rulings about his brand and job search live in `MiShevelAda/Alex
 
 ---
 
+## 2026-11-27
+
+### SixthAI: build the whole MVP, on his own Anthropic account, tested with public videos
+
+> **"find youtube videos and use them"** (when asked how to get consented call recordings)
+
+> **"you decide which agents and model is needed only for super complex tasks u can switch to fabel rest should be sonnet and opus"**
+
+> **"Use my Anthropic account for the mvp"**
+
+> **"Build the rest and I'll give you access to the Claude account"**
+
+**What it changed.** SixthAI (a post-call debrief that finds moments where a counterpart's words and
+nonverbal signals diverge) lives in `sixthai-spike/` (the analysis engine and a blind test) and
+`sixthai-app/` (the beta web app). Neither has an `index.html`, so neither is published. Public
+YouTube videos cannot be downloaded within YouTube's terms and the sandbox blocks the video hosts,
+so freely licensed Wikimedia Commons clips are used for plumbing tests only; they cannot show
+whether flagged moments are useful, which needs consented recordings. A Claude API key can only be
+an environment variable (the secure credential form refuses Anthropic hosts), so the key is his to
+add. Until then the text layer runs in a labelled demo mode. Models: Sonnet for routine build work,
+Opus for logic and review, Fable held back for anything too hard for those.
+
+---
+
 ## 2026-11-10
 
 ### A clip heard out of context must make sense out of context

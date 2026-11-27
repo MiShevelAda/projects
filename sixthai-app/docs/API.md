@@ -1,0 +1,64 @@
+# SixthAI beta app: contract (single source of truth for api/, web/ and infra/)
+
+Product: a user uploads a recording of a call with an outside party and gets a debrief of
+"moments to check" where the counterpart's words and nonverbal signals diverge. Signals, not
+verdicts. Never say lying. Never label emotions. No em-dashes in any copy or code. Short plain
+sentences. The analysis engine already exists as the Python package `sixthai` in
+`../sixthai-spike/` (speech.py, voice.py, face.py, body.py, mapping.py, events.py, fusion.py,
+llm.py, report.py, run.py). The app calls it; it does not reimplement it.
+
+## Layout
+- `api/`   FastAPI app (package `app`), SQLAlchemy 2, Alembic, pytest. SQLite in tests, Postgres in compose.
+- `worker/` is `api/app/worker.py` (RQ on Redis in compose; an in-process thread runner when `REDIS_URL` is empty, used by tests and local dev).
+- `web/`   Next.js 15 App Router, TypeScript, Tailwind. Talks to the API through the relative path `/api` (next.config rewrite to `API_ORIGIN`).
+- `infra/` docker-compose.yml, Caddyfile, backup script, Dockerfiles. Cannot be run in the build sandbox (no Docker daemon): write carefully, validate with `docker compose config` if available.
+- `.env.example` documents every variable. Never commit real values, recordings or user data.
+
+## Auth
+Cookie session: httpOnly `session` JWT cookie (SameSite=Lax, Secure when `COOKIE_SECURE=true`). CSRF: a readable `csrf` cookie; every POST/PUT/PATCH/DELETE must send header `X-CSRF-Token` equal to it, else 403.
+- `POST /api/auth/signup` {email, password (min 10), invite_code} -> 201 {id, email, role}. Invalid or used-up invite -> 400 with {"detail":"invite_invalid"}.
+- `POST /api/auth/login` {email, password} -> {id, email, role}. `POST /api/auth/logout`. `GET /api/auth/me` -> 200 user or 401.
+- First admin comes from env `ADMIN_EMAIL` / `ADMIN_PASSWORD`, created at startup when absent.
+Passwords hashed with argon2 or bcrypt. Rate-limit login (10 per 15 min per IP+email).
+
+## Calls (every route checks ownership; another user's call is 404, never 403)
+- `POST /api/calls` {title, language ("auto"|"en"|"de"), consent:{informed:bool, external_party:bool, terms:bool}} -> 201 {id, status:"created"}. ALL THREE consent flags must be true, else 422 {"detail":"consent_required"}. Server stores the flags and a timestamp. Limits: 10 calls per user per UTC day (429).
+- `PUT /api/calls/{id}/chunks/{n}` raw bytes (<= 8 MB each), headers `X-Total-Chunks`, `X-Filename`. Idempotent per n. Total size cap `MAX_UPLOAD_MB` (default 2048). Allowed extensions mp4 mov webm mkv m4a mp3 wav, and the content is probed with ffprobe, not trusted by name. Path traversal impossible: files are stored as `/data/uploads/<call_id>/source.<ext>` only.
+- `POST /api/calls/{id}/process` -> 202. 409 unless all chunks are present. Re-checks the consent flags server-side. Max 2 jobs running per user (429).
+- `GET /api/calls` -> [{id, title, created_at, duration_s, status, source_type, moment_count}]
+- `GET /api/calls/{id}` -> {id, title, status, step, progress (0..1), eta_s|null, error|null, source_type, duration_s, language, speakers:[{label, sample_quotes:[str], utterance_count}] (only from awaiting_counterpart on), counterpart:str|null}
+- `POST /api/calls/{id}/counterpart` {speaker:"S2"} -> 202. Valid only in status `awaiting_counterpart`; resumes the job.
+- `DELETE /api/calls/{id}` -> 204. Removes the row, the source file, the wav, clips, caches and every derived record, at once, even mid-processing (the job stops).
+Status values: created, uploading, queued, processing, awaiting_counterpart, done, failed. `step` is one of: transcribing, labelling_speakers, reading_voice, reading_face, finding_moments, writing_debrief, cutting_clips. The pipeline is resumable: a restarted job skips finished steps (the engine caches per step).
+
+## Results (status must be done, else 409)
+- `GET /api/calls/{id}/debrief` -> {
+  title, duration_s, source_type, quality:{video:"good"|"limited"|"none", notes:[str]},
+  eval_mode:bool, revealed:bool,
+  summary, point_to_check:{text, at_s}|null, next_questions:[str], caveats:[str],
+  topics:[{topic, label:"Positive"|"Mixed"|"Negative"}],
+  moments:[{id, start_s, end_s, quote, before:{speaker,text}|null, after:{speaker,text}|null, clip_url|null, rating:"yes"|"no"|"unsure"|null,
+            // only when revealed is true AND the moment is a real flagged one:
+            channels:["face"|"voice"|"body"], confidence:"high"|"medium"|"low", cues:[str], said:str, showed:str}] }
+  BETA EVALUATION MODE (`EVAL_MODE=true`, default true): the moment list mixes the flagged moments with an equal number of matched unlabelled random moments, in a per-call shuffled order, as identical-looking cards (no cues, channels or confidence). `revealed` becomes true only after the user has rated every moment; then flagged moments gain their detail fields and random ones are shown as "random moment, for comparison". The server NEVER sends kind, cues or confidence before reveal. With `EVAL_MODE=false`, only flagged moments are returned, revealed from the start.
+- `GET /api/calls/{id}/transcript` -> [{index, speaker, start_s, end_s, text, moment_id|null}] (moment_id only if revealed or eval_mode=false)
+- `GET /api/calls/{id}/timeline` -> {duration_s, text_sentiment:[{t,v}], nonverbal:[{t,v}], moments:[{id,t}]} (nonverbal series and marker kinds hidden until revealed in eval mode)
+- `GET /api/clips/{moment_id}` -> video/mp4 stream, ownership checked, supports Range. 404 if none (audio-only call: `clip_url` null).
+- `POST /api/feedback` {moment_id, rating:"yes"|"no"|"unsure", comment?:str(<=500)} -> 200 (upsert per user and moment). Also `POST /api/feedback/call` {call_id, useful:int 1..5, comment?}.
+- `GET /api/calls/{id}/export.json` -> debrief as a downloadable file (PDF is out of scope).
+
+## Account and privacy
+- `GET /api/me/settings` / `PUT /api/me/settings` {retention_days: 7|30|90, language:"en"|"de"}. `DELETE /api/me/data` deletes every call of the user (204).
+- Raw upload and wav are deleted right after processing when `DELETE_RAW_AFTER_PROCESSING=true` (default). Clips are kept until the call's `delete_after` (created_at + retention_days; default `RETENTION_DAYS`=30). `python -m app.jobs.retention` deletes expired calls and all their files; scheduled daily (compose service or cron).
+- Public pages (no auth): `/privacy`, `/terms`, `/how-it-works` with clearly marked `[LEGAL REVIEW NEEDED]` placeholder text. The how-it-works page states: Signals, not verdicts. Not lie detection. Humans spot lies about 54% of the time, barely above chance (Bond and DePaulo 2006). Facial movements alone do not reliably show feelings (Barrett et al. 2019). Quality limits apply. Random comparison moments are mixed in during the beta, and why.
+
+## Admin (role admin only, else 403)
+- `POST /api/admin/invites` {max_uses, expires_days} -> {code}. `GET /api/admin/invites`.
+- `GET /api/admin/stats` -> {users, calls, failed_calls, avg_processing_s_per_media_minute, feedback:{rated, useful_rate_flagged, useful_rate_random, by_confidence:{high,medium,low}, by_channel:{face,voice,body}, n_flagged, n_random, bar_met:null|bool}}. Admins CAN see flagged vs random here (aggregate only, never a user's transcript).
+- `GET /api/admin/failed` -> failed jobs with error text and step log. `GET /api/admin/feedback.csv`.
+Admins cannot read other users' transcripts, quotes or clips.
+
+## Web screens (match the design language below)
+/login, /signup (invite code), / (calls list + empty state), /upload (drag and drop, three consent checkboxes with disabled button until all ticked, language, chunked upload with progress), /calls/[id] (processing steps with progress; counterpart picker with sample quotes; then the debrief: top line, moments cards with clip player and yes/no/unsure and comment, topics bars, point to check and next questions with copy buttons, timeline, searchable transcript, "Signals, not verdicts" footer, delete button), /settings, /admin, /how-it-works, /privacy, /terms.
+Design: ink #171A20, near-black #0B0C0F, light grey #F4F4F4, blue #3E6AE1 for primary buttons, coral #FF8A73 on dark and #B3301A on light for mismatch accents. Font Inter, medium headings. Generous whitespace, 4 px button radius, centered headings, minimal chrome. Wordmark `SIXTH` + coral `AI`, letter-spaced. English plus a German toggle (JSON i18n files, plain direct German). Mobile friendly, touch targets >= 44 px, WCAG AA contrast.
+Copy rules: no emotion words as facts, no lying, no hype words, no em-dashes.
