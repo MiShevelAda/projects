@@ -1,8 +1,10 @@
 node_modules
 .next
 .next-e2e
+.next-real
 screenshots
 test-results
+test-results-real
 playwright-report
 next-env.d.ts
 *.tsbuildinfo
