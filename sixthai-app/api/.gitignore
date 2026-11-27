@@ -1,0 +1,11 @@
+# Public repo: no databases, data, recordings or local env files.
+*.db
+*.db-journal
+data/
+.env
+.coverage
+htmlcov/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

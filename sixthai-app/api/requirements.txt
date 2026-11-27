@@ -1,0 +1,14 @@
+# Runtime dependencies of the API and the worker. The engine is installed separately:
+# locally with requirements-dev.txt (editable), in the image from ../sixthai-spike.
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+alembic>=1.13
+pydantic-settings>=2.4
+email-validator>=2.1
+python-multipart>=0.0.9
+argon2-cffi>=23.1
+pyjwt>=2.8
+rq>=1.16
+redis>=5.0
+psycopg[binary]>=3.2
