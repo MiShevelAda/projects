@@ -11,7 +11,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build:e2e": "API_ORIGIN=http://127.0.0.1:4010 NEXT_DIST_DIR=.next-e2e NEXT_PUBLIC_POLL_MS=400 next build",
+    "build:e2e": "API_ORIGIN=http://127.0.0.1:4010 NEXT_DIST_DIR=.next-e2e NEXT_PUBLIC_POLL_MS=400 NEXT_PUBLIC_DELETE_TIMEOUT_MS=2500 next build",
     "e2e": "npm run build:e2e && playwright test --trace off"
   },
   "dependencies": {

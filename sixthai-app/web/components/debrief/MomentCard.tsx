@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { ApiError } from '@/lib/api';
 import { mmss } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 import type { Confidence, Moment, Rating } from '@/lib/types';
@@ -49,6 +50,7 @@ export function MomentCard({ moment, index, revealed, evalMode, onRate, register
   const [error, setError] = useState(false);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [lockedByServer, setLockedByServer] = useState(false);
 
   useEffect(() => {
     if (!saved) return;
@@ -58,6 +60,8 @@ export function MomentCard({ moment, index, revealed, evalMode, onRate, register
 
   const flagged = revealed && !!moment.channels;
   const random = revealed && evalMode && !moment.channels;
+  // In eval mode a rating is final once the details are shown. The server answers 409 `already_revealed` after that.
+  const locked = (revealed && evalMode) || lockedByServer;
 
   async function rate(r: Rating) {
     setBusy(true);
@@ -66,8 +70,10 @@ export function MomentCard({ moment, index, revealed, evalMode, onRate, register
       await onRate(r, comment);
       setSavedComment(comment);
       setSaved(true);
-    } catch {
-      setError(true);
+    } catch (e) {
+      // The debrief was revealed in the meantime (another tab, another device). Not an error for the user.
+      if (e instanceof ApiError && e.status === 409 && e.detail === 'already_revealed') setLockedByServer(true);
+      else setError(true);
     } finally {
       setBusy(false);
     }
@@ -175,7 +181,7 @@ export function MomentCard({ moment, index, revealed, evalMode, onRate, register
               key={value}
               type="button"
               aria-pressed={moment.rating === value}
-              disabled={busy}
+              disabled={busy || locked}
               onClick={() => rate(value)}
               className={`btn min-w-[88px] border ${
                 moment.rating === value ? 'border-night bg-night text-white' : 'border-[#8A8C90] bg-white text-ink hover:bg-mist'
@@ -185,36 +191,47 @@ export function MomentCard({ moment, index, revealed, evalMode, onRate, register
             </button>
           ))}
         </div>
-        <label htmlFor={`${moment.id}-c`} className="label mt-4">
-          {t('debrief.comment')}
-        </label>
-        <textarea
-          id={`${moment.id}-c`}
-          className="input min-h-[88px]"
-          maxLength={500}
-          rows={2}
-          value={comment}
-          placeholder={t('debrief.commentPlaceholder')}
-          onChange={(e) => {
-            setComment(e.target.value);
-            setSaved(false);
-          }}
-        />
-        <div className="mt-2 flex flex-wrap items-center gap-3">
-          {moment.rating && dirty && (
-            <button type="button" className="btn-secondary" disabled={busy} onClick={() => rate(moment.rating!)}>
-              {t('debrief.saveComment')}
-            </button>
-          )}
-          <span aria-live="polite" className="text-sm text-[#14543A]">
-            {saved ? t('debrief.rated') : ''}
-          </span>
-          {error && (
-            <span role="alert" className="text-sm font-medium text-coral-deep">
-              {t('debrief.rateError')}
-            </span>
-          )}
-        </div>
+        {locked ? (
+          <p className="mt-4 text-sm text-muted" data-testid="rating-locked">
+            <span className="font-medium text-ink">
+              {moment.rating ? t('debrief.ratingYours', { answer: t(`common.${moment.rating}`) }) : t('debrief.ratingNone')}
+            </span>{' '}
+            {t('debrief.ratingLocked')}
+          </p>
+        ) : (
+          <>
+            <label htmlFor={`${moment.id}-c`} className="label mt-4">
+              {t('debrief.comment')}
+            </label>
+            <textarea
+              id={`${moment.id}-c`}
+              className="input min-h-[88px]"
+              maxLength={500}
+              rows={2}
+              value={comment}
+              placeholder={t('debrief.commentPlaceholder')}
+              onChange={(e) => {
+                setComment(e.target.value);
+                setSaved(false);
+              }}
+            />
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              {moment.rating && dirty && (
+                <button type="button" className="btn-secondary" disabled={busy} onClick={() => rate(moment.rating!)}>
+                  {t('debrief.saveComment')}
+                </button>
+              )}
+              <span aria-live="polite" className="text-sm text-[#14543A]">
+                {saved ? t('debrief.rated') : ''}
+              </span>
+              {error && (
+                <span role="alert" className="text-sm font-medium text-coral-deep">
+                  {t('debrief.rateError')}
+                </span>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </article>
   );

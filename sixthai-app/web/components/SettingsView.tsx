@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { LANGS, useI18n, type Lang } from '@/lib/i18n';
 import type { Settings } from '@/lib/types';
+import { ChangePasswordForm } from './ChangePasswordForm';
 import { AppShell } from './Shell';
 import { Alert, ErrorState, Modal, Skeleton } from './ui';
 
@@ -129,6 +130,8 @@ export function SettingsView() {
               </p>
             </>
           )}
+
+          <ChangePasswordForm />
 
           <section className="rounded border border-coral-deep p-5">
             <h2 className="text-lg">{t('settings.dangerTitle')}</h2>

@@ -38,6 +38,14 @@ export function onUnauthorized(fn: (() => void) | null) {
   unauthorizedHandler = fn;
 }
 
+/**
+ * A 401 on any request means the session is gone (logout and a password change end every session).
+ * A wrong password also answers 401 `invalid_credentials`; that is a form error, not a lost session.
+ */
+export function notifyUnauthorized(detail: string) {
+  if (detail !== 'invalid_credentials') unauthorizedHandler?.();
+}
+
 async function ensureCsrf(): Promise<string | null> {
   let token = readCookie('csrf');
   if (!token) {
@@ -85,7 +93,7 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
     } catch {
       /* body was not JSON */
     }
-    if (res.status === 401 && !opts.quiet401) unauthorizedHandler?.();
+    if (res.status === 401 && !opts.quiet401) notifyUnauthorized(detail);
     throw new ApiError(res.status, detail);
   }
   if (res.status === 204) return undefined as T;
@@ -95,8 +103,11 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
 
 export const api = {
   signup: (email: string, password: string, invite_code: string) =>
-    request<User>('POST', '/auth/signup', { body: { email, password, invite_code } }),
-  login: (email: string, password: string) => request<User>('POST', '/auth/login', { body: { email, password } }),
+    request<User>('POST', '/auth/signup', { body: { email, password, invite_code }, quiet401: true }),
+  login: (email: string, password: string) =>
+    request<User>('POST', '/auth/login', { body: { email, password }, quiet401: true }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<void>('POST', '/auth/password', { body: { current_password, new_password } }),
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<User>('GET', '/auth/me', { quiet401: true }),
 
@@ -107,7 +118,7 @@ export const api = {
   getCall: (id: string, signal?: AbortSignal) => request<CallDetail>('GET', `/calls/${id}`, { signal }),
   setCounterpart: (id: string, speaker: string) =>
     request<void>('POST', `/calls/${id}/counterpart`, { body: { speaker } }),
-  deleteCall: (id: string) => request<void>('DELETE', `/calls/${id}`),
+  deleteCall: (id: string, signal?: AbortSignal) => request<void>('DELETE', `/calls/${id}`, { signal }),
 
   debrief: (id: string) => request<Debrief>('GET', `/calls/${id}/debrief`),
   transcript: (id: string) => request<TranscriptLine[]>('GET', `/calls/${id}/transcript`),

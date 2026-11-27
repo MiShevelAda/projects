@@ -31,12 +31,21 @@ const STEPS = ['transcribing', 'labelling_speakers', 'reading_voice', 'reading_f
 const PAUSE_AFTER = 'labelling_speakers';
 
 const ADMIN = { email: process.env.ADMIN_EMAIL || 'admin@example.com', password: process.env.ADMIN_PASSWORD || 'admin-password-1' };
+// Magic fixture values (mirror backend errors, see docs/API.md "Backend deviations"):
+//   chunk upload, by file name:  "quota" 413 quota_exceeded, "toolong" 413 media_too_long,
+//                                "hires" 413 resolution_too_large, "notmedia" 415 unsupported_media
+//   call title tokens:           [busy-process] first process 429 too_many_jobs,
+//                                [busy-counterpart] first counterpart 429 too_many_jobs,
+//                                [slow-delete] delete takes 1.2 s, [hang-delete] delete takes 4 s
+//   signup:                      a taken email gives the generic 400 signup_failed
+const DELETE_SLOW_MS = Number(process.env.MOCK_DELETE_SLOW_MS || 1200);
+const DELETE_HANG_MS = Number(process.env.MOCK_DELETE_HANG_MS || 4000);
 export const SEED_INVITE = process.env.MOCK_INVITE || 'BETA-DEMO';
 
 const rid = (n = 12) => crypto.randomBytes(n).toString('hex');
 const db = {
   users: new Map(), // id -> {id,email,password,role,settings}
-  sessions: new Map(), // token -> userId
+  sessions: new Map(), // token -> {uid, v}; v must equal the user's tokenVersion
   invites: new Map(), // code -> {code,max_uses,uses,expires_at}
   calls: new Map(),
   feedback: new Map(), // `${userId}:${momentId}` -> {rating, comment}
@@ -45,7 +54,7 @@ const db = {
 let userSeq = 1;
 
 function addUser(email, password, role = 'user') {
-  const u = { id: userSeq++, email: email.toLowerCase(), password, role, settings: { retention_days: 30, language: 'en' } };
+  const u = { id: userSeq++, email: email.toLowerCase(), password, role, tokenVersion: 1, settings: { retention_days: 30, language: 'en' } };
   db.users.set(u.id, u);
   return u;
 }
@@ -271,7 +280,8 @@ route('POST', '/api/auth/signup', async (ctx) => {
   const expired = inv?.expires_at && Date.parse(inv.expires_at) < Date.now();
   if (!inv || inv.uses >= inv.max_uses || expired) return bad(ctx.res, 400, 'invite_invalid');
   if (b.password.length < 10) return bad(ctx.res, 422, 'password_too_short');
-  if ([...db.users.values()].some((u) => u.email === b.email.toLowerCase())) return bad(ctx.res, 409, 'email_taken');
+  // Same answer for every refusal after the invite check, so the response never says whether the email exists.
+  if ([...db.users.values()].some((u) => u.email === b.email.toLowerCase())) return bad(ctx.res, 400, 'signup_failed');
   inv.uses += 1;
   const u = addUser(b.email, b.password);
   startSession(ctx, u);
@@ -287,6 +297,8 @@ route('POST', '/api/auth/login', async (ctx) => {
 }, { auth: false });
 
 route('POST', '/api/auth/logout', async (ctx) => {
+  // Logout ends every session of the user, on every device.
+  if (ctx.user) ctx.user.tokenVersion += 1;
   if (ctx.cookies.session) db.sessions.delete(ctx.cookies.session);
   ctx.cookieOut.push('session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax');
   send(ctx.res, 204, undefined, ctx.setCookies());
@@ -297,9 +309,22 @@ route('GET', '/api/auth/me', async (ctx) => {
   send(ctx.res, 200, { id: ctx.user.id, email: ctx.user.email, role: ctx.user.role }, ctx.setCookies());
 }, { auth: false });
 
+route('POST', '/api/auth/password', async (ctx) => {
+  const b = ctx.body || {};
+  if (typeof b.current_password !== 'string' || typeof b.new_password !== 'string') return bad(ctx.res, 422, 'invalid');
+  if (ctx.user.password !== b.current_password) return bad(ctx.res, 401, 'invalid_credentials');
+  if (b.new_password.length < 10) return bad(ctx.res, 422, 'password_too_short');
+  ctx.user.password = b.new_password;
+  // Ends every session, then gives the calling browser a fresh one.
+  ctx.user.tokenVersion += 1;
+  if (ctx.cookies.session) db.sessions.delete(ctx.cookies.session);
+  startSession(ctx, ctx.user);
+  send(ctx.res, 204, undefined, ctx.setCookies());
+});
+
 function startSession(ctx, u) {
   const token = rid(16);
-  db.sessions.set(token, u.id);
+  db.sessions.set(token, { uid: u.id, v: u.tokenVersion });
   ctx.cookieOut.push(`session=${token}; Path=/; HttpOnly; SameSite=Lax`);
   const csrf = rid(12);
   ctx.csrf = csrf;
@@ -326,6 +351,16 @@ route('PUT', '/api/calls/:id/chunks/:n', async (ctx) => {
   const ext = filename.split('.').pop()?.toLowerCase();
   if (!Number.isInteger(n) || n < 0 || !Number.isInteger(total) || total < 1 || n >= total) return bad(ctx.res, 422, 'bad_chunk');
   if (!EXT.includes(ext)) return bad(ctx.res, 422, 'unsupported_type');
+  const lower = filename.toLowerCase();
+  const reset = (status, detail) => {
+    call.chunks.clear();
+    call.status = 'created';
+    return bad(ctx.res, status, detail);
+  };
+  if (lower.includes('quota')) return reset(413, 'quota_exceeded');
+  if (lower.includes('toolong')) return reset(413, 'media_too_long');
+  if (lower.includes('hires')) return reset(413, 'resolution_too_large');
+  if (lower.includes('notmedia')) return reset(415, 'unsupported_media');
   let buf;
   try {
     buf = await readBody(ctx.req);
@@ -352,6 +387,10 @@ route('POST', '/api/calls/:id/process', async (ctx) => {
   if (!call) return;
   if (!call.totalChunks || call.chunks.size < call.totalChunks) return bad(ctx.res, 409, 'chunks_missing');
   if (call.status === 'queued' || call.status === 'processing') return send(ctx.res, 202, {});
+  if (call.title.includes('[busy-process]') && !call.busyProcessOnce) {
+    call.busyProcessOnce = true;
+    return bad(ctx.res, 429, 'too_many_jobs');
+  }
   const c = call.consent;
   if (!(c.informed && c.external_party && c.terms)) return bad(ctx.res, 422, 'consent_required');
   const running = [...db.calls.values()].filter((x) => x.userId === ctx.user.id && ['queued', 'processing'].includes(x.status)).length;
@@ -386,6 +425,10 @@ route('POST', '/api/calls/:id/counterpart', async (ctx) => {
   if (!call) return;
   if (call.status !== 'awaiting_counterpart') return bad(ctx.res, 409, 'wrong_status');
   if (!['S1', 'S2'].includes(ctx.body?.speaker)) return bad(ctx.res, 422, 'bad_speaker');
+  if (call.title.includes('[busy-counterpart]') && !call.busyCounterpartOnce) {
+    call.busyCounterpartOnce = true;
+    return bad(ctx.res, 429, 'too_many_jobs');
+  }
   call.counterpart = ctx.body.speaker;
   call.stepIdx = STEPS.indexOf(PAUSE_AFTER);
   scheduleJob(call);
@@ -395,9 +438,12 @@ route('POST', '/api/calls/:id/counterpart', async (ctx) => {
 route('DELETE', '/api/calls/:id', async (ctx) => {
   const call = ownCall(ctx.req, ctx.res, ctx.user, ctx.params.id);
   if (!call) return;
+  // The real backend waits up to 15 s for a running job to stop before it deletes.
+  const wait = call.title.includes('[hang-delete]') ? DELETE_HANG_MS : call.title.includes('[slow-delete]') ? DELETE_SLOW_MS : 0;
+  if (wait) await new Promise((r) => setTimeout(r, wait));
   clearTimeout(call.timer);
   db.calls.delete(call.id);
-  send(ctx.res, 204);
+  if (!ctx.res.writableEnded && !ctx.res.destroyed) send(ctx.res, 204);
 });
 
 function needDone(ctx) {
@@ -484,6 +530,9 @@ route('POST', '/api/feedback', async (ctx) => {
   if (b.comment != null && String(b.comment).length > 500) return bad(ctx.res, 422, 'comment_too_long');
   const owns = [...db.calls.values()].some((c) => c.userId === ctx.user.id && c.moments.some((m) => m.id === b.moment_id));
   if (!owns) return bad(ctx.res, 404, 'not_found');
+  // Ratings are final once the debrief is revealed in eval mode.
+  const own = [...db.calls.values()].find((c) => c.userId === ctx.user.id && c.moments.some((m) => m.id === b.moment_id));
+  if (EVAL_MODE && revealed(own, ctx.user.id)) return bad(ctx.res, 409, 'already_revealed');
   db.feedback.set(`${ctx.user.id}:${b.moment_id}`, { rating: b.rating, comment: b.comment ?? null });
   send(ctx.res, 200, { ok: true });
 });
@@ -591,8 +640,11 @@ const server = http.createServer(async (req, res) => {
       return cookieOut.length ? { 'Set-Cookie': cookieOut } : {};
     },
   };
-  const uid = db.sessions.get(cookies.session);
-  if (uid) ctx.user = db.users.get(uid) ?? null;
+  const sess = db.sessions.get(cookies.session);
+  if (sess) {
+    const u = db.users.get(sess.uid);
+    ctx.user = u && u.tokenVersion === sess.v ? u : null;
+  }
   // Every response carries a csrf cookie if the browser has none yet.
   if (!cookies.csrf) {
     ctx.csrf = rid(12);

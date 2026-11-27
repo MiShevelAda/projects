@@ -22,3 +22,6 @@ Status as seen on disk when this file was written (infra agent). Update it as wo
 ## Resume notes
 - Compose build context is the parent folder of `sixthai-app`.
 - Needs from other agents: `GET /api/health` on the api, `output: "standalone"` in Next config, `api/requirements.txt`, `app.main:app`, `app.worker`, `app.jobs.retention`, `alembic.ini` in `api/`.
+
+## Update 2026-11-27 (later)
+Backend, web and real end-to-end audio run are done and pushed. Security review fixed. See HANDOVER.md for the verified and unverified lists and the owner's steps.

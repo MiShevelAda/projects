@@ -62,7 +62,13 @@ export function UploadForm() {
       if (e.status === 0) return t('common.network');
       if (e.detail === 'consent_required') return t('upload.errors.consent_required');
       if (e.status === 429) return t(e.detail === 'too_many_jobs' ? 'upload.errors.too_many_jobs' : 'upload.errors.daily_limit');
-      if (e.status === 413) return t('upload.errors.too_large');
+      if (e.status === 413) {
+        if (e.detail === 'quota_exceeded') return t('upload.errors.quota_exceeded');
+        if (e.detail === 'media_too_long') return t('upload.errors.media_too_long');
+        if (e.detail === 'resolution_too_large') return t('upload.errors.resolution_too_large');
+        return t('upload.errors.too_large');
+      }
+      if (e.status === 415) return t('upload.errors.not_media');
     }
     return t('upload.errors.generic');
   }

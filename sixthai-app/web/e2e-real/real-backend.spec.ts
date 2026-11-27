@@ -171,6 +171,18 @@ test('long call: full flow with moments, rating, reveal, German, delete', async 
   expect(revealed.point_to_check?.text ?? '').not.toMatch(/\[\d+:\d\d\]/);
   note({ event: 'revealed', revealed: revealed.revealed, cues: revealed.moments.filter((m: { cues?: string[] }) => m.cues).map((m: { cues: string[] }) => m.cues) });
 
+  // After reveal the rating is final: controls are locked and the api answers 409 already_revealed.
+  await expect(page.getByTestId('rating-locked')).toHaveCount(n);
+  await expect(page.getByTestId('moment-card').first().getByRole('button', { name: 'Yes', exact: true })).toBeDisabled();
+  // page.request, not fetch in the page: a 409 in the page would add a line to the console check below.
+  const csrf = (await page.context().cookies()).find((c) => c.name === 'csrf')?.value ?? '';
+  const r409 = await page.request.post('/api/feedback', {
+    headers: { 'X-CSRF-Token': csrf },
+    data: { moment_id: revealed.moments[0].id, rating: 'no' },
+  });
+  const again = { status: r409.status(), detail: (await r409.json()).detail };
+  expect(again).toEqual({ status: 409, detail: 'already_revealed' });
+
   // Raw upload is gone after processing (DELETE_RAW_AFTER_PROCESSING), clips may remain.
   note({ event: 'files_after_done', files: filesMentioning(DATA_DIR, id) });
 

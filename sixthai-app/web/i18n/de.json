@@ -61,9 +61,10 @@
       "invalid_credentials": "E-Mail oder Passwort stimmt nicht.",
       "too_many": "Zu viele Versuche. Warte ein paar Minuten und versuche es dann noch einmal.",
       "short_password": "Das Passwort braucht mindestens 10 Zeichen.",
-      "email_taken": "Zu dieser E-Mail gibt es schon ein Konto.",
-      "generic": "Das hat nicht geklappt. Prüfe deine Angaben und versuche es noch einmal."
-    }
+      "generic": "Das hat nicht geklappt. Prüfe deine Angaben und versuche es noch einmal.",
+      "signup_failed": "Wir konnten dieses Konto nicht anlegen. Prüfe den Einladungscode und versuche es noch einmal."
+    },
+    "sessionExpired": "Bitte melde dich erneut an."
   },
   "calls": {
     "title": "Deine Gespräche",
@@ -115,9 +116,13 @@
     "errors": {
       "consent_required": "Vor einem Upload brauchen wir alle drei Bestätigungen.",
       "daily_limit": "Du hast das Limit von 10 Gesprächen pro Tag erreicht. Versuche es morgen wieder.",
-      "too_many_jobs": "Es laufen schon zwei Analysen. Warte, bis eine fertig ist.",
+      "too_many_jobs": "Es laufen schon zwei Analysen. Versuche es in einer Minute noch einmal.",
       "too_large": "Diese Datei ist größer als das Limit von 2 GB.",
-      "generic": "Der Upload ist fehlgeschlagen. Bitte versuche es noch einmal."
+      "generic": "Der Upload ist fehlgeschlagen. Bitte versuche es noch einmal.",
+      "quota_exceeded": "Dein Speicherplatz ist voll. Lösche ältere Gespräche und lade die Datei dann noch einmal hoch.",
+      "media_too_long": "Diese Aufnahme ist länger als 2 Stunden. Kürze sie und lade sie noch einmal hoch.",
+      "resolution_too_large": "Das Videobild ist breiter oder höher als 4096 Pixel. Exportiere es mit einer niedrigeren Auflösung und lade es noch einmal hoch.",
+      "not_media": "Wir konnten diese Datei nicht als Audio oder Video lesen. Prüfe die Datei und versuche es in einer Minute noch einmal."
     }
   },
   "call": {
@@ -148,7 +153,8 @@
     "speaker": "Sprecher {label}",
     "utterances": "{n} Redebeiträge",
     "counterpartConfirm": "Das ist die Gegenseite",
-    "counterpartError": "Wir konnten deine Auswahl nicht speichern. Versuche es noch einmal."
+    "counterpartError": "Wir konnten deine Auswahl nicht speichern. Versuche es noch einmal.",
+    "counterpartBusy": "Es laufen schon zwei Analysen. Versuche es in einer Minute noch einmal."
   },
   "debrief": {
     "loadError": "Wir konnten den Debrief nicht laden.",
@@ -231,7 +237,13 @@
     "deleteBody": "Aufnahme, Clips, Transkript und Debrief werden sofort entfernt. Das lässt sich nicht rückgängig machen.",
     "deleteConfirm": "Endgültig löschen",
     "deleting": "Wird gelöscht",
-    "noMoments": "In diesem Gespräch wurden keine Momente zum Prüfen gefunden."
+    "noMoments": "In diesem Gespräch wurden keine Momente zum Prüfen gefunden.",
+    "ratingLocked": "Bewertungen sind endgültig, sobald die Details angezeigt werden.",
+    "ratingYours": "Deine Antwort: {answer}",
+    "ratingNone": "Für diesen Moment wurde keine Antwort gespeichert.",
+    "deleteSlow": "Das Löschen kann bis zu 15 Sekunden dauern, weil wir die Analyse zuerst anhalten. Lass diese Seite offen.",
+    "deleteTimeout": "Das Löschen hat länger gedauert als erwartet. Das Gespräch ist vielleicht schon weg. Sieh in deiner Liste nach oder versuche es noch einmal.",
+    "deleteError": "Wir konnten dieses Gespräch nicht löschen. Versuche es in einer Minute noch einmal."
   },
   "settings": {
     "title": "Einstellungen",
@@ -248,7 +260,21 @@
     "dangerConfirm": "Alles löschen",
     "dangerDone": "Alle deine Gespräche wurden gelöscht.",
     "loadError": "Wir konnten deine Einstellungen nicht laden.",
-    "saveError": "Wir konnten deine Einstellungen nicht speichern."
+    "saveError": "Wir konnten deine Einstellungen nicht speichern.",
+    "password": {
+      "title": "Passwort ändern",
+      "help": "Danach bist du auf allen anderen Geräten abgemeldet.",
+      "current": "Aktuelles Passwort",
+      "next": "Neues Passwort",
+      "hint": "Mindestens 10 Zeichen.",
+      "button": "Passwort ändern",
+      "saving": "Wird geändert",
+      "done": "Dein Passwort wurde geändert.",
+      "wrong": "Dein aktuelles Passwort stimmt nicht.",
+      "short": "Das neue Passwort braucht mindestens 10 Zeichen.",
+      "tooMany": "Zu viele Versuche. Warte ein paar Minuten und versuche es dann noch einmal.",
+      "error": "Wir konnten dein Passwort nicht ändern. Versuche es noch einmal."
+    }
   },
   "admin": {
     "title": "Admin",

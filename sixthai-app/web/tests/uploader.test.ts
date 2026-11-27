@@ -75,3 +75,28 @@ describe('uploadFile', () => {
     expect(seen[0]).toBe('Gespr_ch M_ller.mp4');
   });
 });
+
+describe('uploadFile and a lost session', () => {
+  it('tells the app about a 401 and stops', async () => {
+    const { onUnauthorized } = await import('@/lib/api');
+    const handler = vi.fn();
+    onUnauthorized(handler);
+    const fetchImpl = vi.fn(async () => new Response('{"detail":"not_authenticated"}', { status: 401 }));
+    await expect(
+      uploadFile('abc', makeFile(5), { chunkSize: 10, retryDelayMs: 0, csrf: () => null, fetchImpl: fetchImpl as unknown as typeof fetch }),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    onUnauthorized(null);
+  });
+
+  it('does not retry a 413 or 415 and keeps the detail', async () => {
+    for (const [status, detail] of [[413, 'quota_exceeded'], [415, 'unsupported_media']] as const) {
+      const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ detail }), { status }));
+      await expect(
+        uploadFile('abc', makeFile(5), { chunkSize: 10, retryDelayMs: 0, csrf: () => null, fetchImpl: fetchImpl as unknown as typeof fetch }),
+      ).rejects.toMatchObject({ status, detail });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    }
+  });
+});

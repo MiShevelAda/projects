@@ -11,6 +11,8 @@ import { AppShell } from './Shell';
 import { Alert, ErrorState, Modal, ProgressBar, Skeleton } from './ui';
 
 const POLL_MS = Number(process.env.NEXT_PUBLIC_POLL_MS ?? 2000);
+/** The backend waits up to 15 s for a running job to stop before it deletes. Give it room. */
+export const DELETE_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_DELETE_TIMEOUT_MS ?? 30000);
 const ACTIVE = new Set(['queued', 'processing', 'uploading', 'created']);
 
 function Steps({ call }: { call: CallDetail }) {
@@ -61,18 +63,18 @@ function CounterpartPicker({ call, onDone }: { call: CallDetail; onDone: () => v
   const { t } = useI18n();
   const [choice, setChoice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<'busy' | 'failed' | null>(null);
   const speakers = call.speakers ?? [];
 
   async function confirm() {
     if (!choice) return;
     setBusy(true);
-    setError(false);
+    setError(null);
     try {
       await api.setCounterpart(call.id, choice);
       onDone();
-    } catch {
-      setError(true);
+    } catch (e) {
+      setError(e instanceof ApiError && e.status === 429 ? 'busy' : 'failed');
       setBusy(false);
     }
   }
@@ -109,7 +111,7 @@ function CounterpartPicker({ call, onDone }: { call: CallDetail; onDone: () => v
       </fieldset>
       {error && (
         <div className="mt-4">
-          <Alert>{t('call.counterpartError')}</Alert>
+          <Alert>{error === 'busy' ? t('call.counterpartBusy') : t('call.counterpartError')}</Alert>
         </div>
       )}
       <div className="mt-6 text-center">
@@ -129,6 +131,7 @@ export function CallView() {
   const [state, setState] = useState<'loading' | 'ok' | 'missing' | 'error'>('loading');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<'timeout' | 'failed' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alive = useRef(true);
 
@@ -161,12 +164,26 @@ export function CallView() {
 
   async function doDelete() {
     setDeleting(true);
+    setDeleteError(null);
+    const ctl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctl.abort();
+    }, DELETE_TIMEOUT_MS);
     try {
-      await api.deleteCall(id);
+      await api.deleteCall(id, ctl.signal);
       router.replace('/');
-    } catch {
+    } catch (e) {
+      // 404: an earlier attempt already removed it.
+      if (e instanceof ApiError && e.status === 404) {
+        router.replace('/');
+        return;
+      }
+      setDeleteError(timedOut ? 'timeout' : 'failed');
       setDeleting(false);
-      setConfirmDelete(false);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -237,13 +254,43 @@ export function CallView() {
         )}
       </div>
       {confirmDelete && (
-        <Modal title={t('debrief.deleteTitle')} onClose={() => !deleting && setConfirmDelete(false)}>
+        <Modal
+          title={t('debrief.deleteTitle')}
+          onClose={() => {
+            if (!deleting) {
+              setConfirmDelete(false);
+              setDeleteError(null);
+            }
+          }}
+        >
           <p className="text-center text-muted">{t('debrief.deleteBody')}</p>
+          {deleting && (
+            <p className="mt-4 text-center text-sm text-muted" role="status">
+              {t('debrief.deleteSlow')}
+            </p>
+          )}
+          {deleteError && (
+            <div className="mt-4">
+              <Alert>{deleteError === 'timeout' ? t('debrief.deleteTimeout') : t('debrief.deleteError')}</Alert>
+            </div>
+          )}
           <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-center">
-            <button type="button" data-autofocus className="btn-secondary" disabled={deleting} onClick={() => setConfirmDelete(false)}>
+            <button
+              type="button"
+              data-autofocus
+              className="btn-secondary"
+              disabled={deleting}
+              onClick={() => {
+                setConfirmDelete(false);
+                setDeleteError(null);
+              }}
+            >
               {t('common.cancel')}
             </button>
-            <button type="button" className="btn-danger" disabled={deleting} onClick={doDelete}>
+            <button type="button" className="btn-danger" disabled={deleting} aria-busy={deleting} onClick={doDelete}>
+              {deleting && (
+                <span aria-hidden="true" className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+              )}
               {deleting ? t('debrief.deleting') : t('debrief.deleteConfirm')}
             </button>
           </div>

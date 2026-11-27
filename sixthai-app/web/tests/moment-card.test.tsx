@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MomentCard } from '@/components/debrief/MomentCard';
+import { ApiError } from '@/lib/api';
 import type { Moment } from '@/lib/types';
 import { renderWithI18n } from './utils';
 
@@ -75,5 +76,41 @@ describe('MomentCard', () => {
   it('shows no player when there is no clip', () => {
     renderWithI18n(<MomentCard moment={{ ...plain, clip_url: null }} index={0} revealed={false} evalMode onRate={vi.fn()} />);
     expect(screen.queryByLabelText('Clip of this moment')).toBeNull();
+  });
+});
+
+describe('MomentCard rating lock', () => {
+  it('after reveal in eval mode the rating is read-only and shows the earlier answer', () => {
+    renderWithI18n(<MomentCard moment={{ ...flagged, rating: 'no' }} index={0} revealed evalMode onRate={vi.fn()} />);
+    for (const name of ['Yes', 'No', 'Unsure']) expect(screen.getByRole('button', { name })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'No' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('rating-locked')).toHaveTextContent('Your answer: No');
+    expect(screen.getByTestId('rating-locked')).toHaveTextContent('final');
+    expect(screen.queryByLabelText(/Comment/)).toBeNull();
+  });
+
+  it('stays open after reveal when eval mode is off', () => {
+    renderWithI18n(<MomentCard moment={{ ...flagged, rating: 'no' }} index={0} revealed evalMode={false} onRate={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeEnabled();
+    expect(screen.queryByTestId('rating-locked')).toBeNull();
+  });
+
+  it('a 409 already_revealed locks the card and shows no error', async () => {
+    const user = userEvent.setup();
+    const onRate = vi.fn().mockRejectedValue(new ApiError(409, 'already_revealed'));
+    renderWithI18n(<MomentCard moment={plain} index={0} revealed={false} evalMode onRate={onRate} />);
+    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    expect(onRate).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId('rating-locked')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeDisabled();
+  });
+
+  it('any other failure still shows the error', async () => {
+    const user = userEvent.setup();
+    const onRate = vi.fn().mockRejectedValue(new ApiError(500, 'server_error'));
+    renderWithI18n(<MomentCard moment={plain} index={0} revealed={false} evalMode onRate={onRate} />);
+    await user.click(screen.getByRole('button', { name: 'Yes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not save your rating');
   });
 });

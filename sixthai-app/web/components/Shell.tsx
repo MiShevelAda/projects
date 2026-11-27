@@ -83,14 +83,16 @@ export function PublicShell({ children }: { children: ReactNode }) {
 
 /** Pages that need a session. Sends visitors to /login. */
 export function AppShell({ children, adminOnly = false }: { children: ReactNode; adminOnly?: boolean }) {
-  const { user, loading, logout } = useAuth();
+  const { user, loading, logout, sessionExpired } = useAuth();
   const { t } = useI18n();
   const router = useRouter();
   const pathname = usePathname();
 
   useEffect(() => {
-    if (!loading && !user) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
-  }, [loading, user, router, pathname]);
+    if (!loading && !user) {
+      router.replace(`/login?next=${encodeURIComponent(pathname)}${sessionExpired ? '&expired=1' : ''}`);
+    }
+  }, [loading, user, router, pathname, sessionExpired]);
 
   const links: [string, string][] = [
     ['/', 'nav.calls'],

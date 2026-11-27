@@ -1,4 +1,4 @@
-import { readCookie, ApiError } from './api';
+import { readCookie, ApiError, notifyUnauthorized } from './api';
 
 export const CHUNK_SIZE = 8 * 1024 * 1024;
 export const ALLOWED_EXTENSIONS = ['mp4', 'mov', 'webm', 'mkv', 'm4a', 'mp3', 'wav'];
@@ -86,6 +86,7 @@ export async function uploadFile(callId: string, file: Blob & { name: string }, 
             /* not JSON */
           }
           const err = new ApiError(res.status, String(detail));
+          if (res.status === 401) notifyUnauthorized(String(detail));
           // Client errors other than rate limits will not get better by retrying.
           if (res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408) {
             (err as ApiError & { fatal?: boolean }).fatal = true;

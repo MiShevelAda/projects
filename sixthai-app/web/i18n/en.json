@@ -61,9 +61,10 @@
       "invalid_credentials": "Email or password is wrong.",
       "too_many": "Too many attempts. Wait a few minutes and try again.",
       "short_password": "The password needs at least 10 characters.",
-      "email_taken": "This email already has an account.",
-      "generic": "We could not do that. Check your details and try again."
-    }
+      "generic": "We could not do that. Check your details and try again.",
+      "signup_failed": "We could not create that account. Check the invite code and try again."
+    },
+    "sessionExpired": "Please sign in again."
   },
   "calls": {
     "title": "Your calls",
@@ -115,9 +116,13 @@
     "errors": {
       "consent_required": "All three confirmations are needed before an upload.",
       "daily_limit": "You reached the limit of 10 calls per day. Try again tomorrow.",
-      "too_many_jobs": "Two analyses are already running. Wait until one finishes.",
+      "too_many_jobs": "Two analyses are already running. Try again in a minute.",
       "too_large": "This file is larger than the 2 GB limit.",
-      "generic": "The upload failed. Please try again."
+      "generic": "The upload failed. Please try again.",
+      "quota_exceeded": "Your storage space is full. Delete older calls, then upload again.",
+      "media_too_long": "This recording is longer than 2 hours. Cut it shorter and upload it again.",
+      "resolution_too_large": "The video frame is larger than 4096 pixels wide or high. Export it at a lower resolution and upload it again.",
+      "not_media": "We could not read this file as audio or video. Check the file, then try again in a minute."
     }
   },
   "call": {
@@ -148,7 +153,8 @@
     "speaker": "Speaker {label}",
     "utterances": "{n} turns",
     "counterpartConfirm": "This is the counterpart",
-    "counterpartError": "We could not save your choice. Try again."
+    "counterpartError": "We could not save your choice. Try again.",
+    "counterpartBusy": "Two analyses are already running. Try again in a minute."
   },
   "debrief": {
     "loadError": "We could not load the debrief.",
@@ -231,7 +237,13 @@
     "deleteBody": "The recording, clips, transcript and debrief are removed at once. This cannot be undone.",
     "deleteConfirm": "Delete for good",
     "deleting": "Deleting",
-    "noMoments": "No moments to check were found in this call."
+    "noMoments": "No moments to check were found in this call.",
+    "ratingLocked": "Ratings are final once the details are shown.",
+    "ratingYours": "Your answer: {answer}",
+    "ratingNone": "No answer was saved for this moment.",
+    "deleteSlow": "Deleting can take up to 15 seconds while we stop the analysis. Keep this page open.",
+    "deleteTimeout": "Deleting took longer than expected. The call may already be gone. Check your list of calls, or try again.",
+    "deleteError": "We could not delete this call. Try again in a minute."
   },
   "settings": {
     "title": "Settings",
@@ -248,7 +260,21 @@
     "dangerConfirm": "Delete everything",
     "dangerDone": "All your calls were deleted.",
     "loadError": "We could not load your settings.",
-    "saveError": "We could not save your settings."
+    "saveError": "We could not save your settings.",
+    "password": {
+      "title": "Change password",
+      "help": "Changing it signs you out on every other device.",
+      "current": "Current password",
+      "next": "New password",
+      "hint": "At least 10 characters.",
+      "button": "Change password",
+      "saving": "Changing",
+      "done": "Your password was changed.",
+      "wrong": "Your current password is wrong.",
+      "short": "The new password needs at least 10 characters.",
+      "tooMany": "Too many attempts. Wait a few minutes and try again.",
+      "error": "We could not change your password. Try again."
+    }
   },
   "admin": {
     "title": "Admin",

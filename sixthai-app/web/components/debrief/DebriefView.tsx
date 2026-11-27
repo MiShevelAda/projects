@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { mmss, formatDuration } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 import type { Debrief, Rating, Timeline as TimelineData, TranscriptLine } from '@/lib/types';
@@ -143,7 +143,16 @@ export function DebriefView({
 
   const onRate = useCallback(
     (momentId: string) => async (rating: Rating, comment: string) => {
-      await api.feedback(momentId, rating, comment || undefined);
+      try {
+        await api.feedback(momentId, rating, comment || undefined);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409 && e.detail === 'already_revealed') {
+          // Revealed elsewhere: show the revealed debrief. The card locks itself and shows no error.
+          const d = await loadDebrief().catch(() => null);
+          if (d && !revealedRef.current) await loadExtras().catch(() => undefined);
+        }
+        throw e;
+      }
       setDebrief((d) => (d ? { ...d, moments: d.moments.map((m) => (m.id === momentId ? { ...m, rating } : m)) } : d));
       const d = await loadDebrief().catch(() => null);
       if (d && (d.revealed || !d.eval_mode) && !revealedRef.current) {

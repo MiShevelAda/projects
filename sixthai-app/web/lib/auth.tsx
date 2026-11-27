@@ -8,6 +8,8 @@ import type { Settings, User } from './types';
 interface AuthValue {
   user: User | null;
   loading: boolean;
+  /** True after a request answered 401 while signed in. Cleared by the next login or signup. */
+  sessionExpired: boolean;
   login: (email: string, password: string) => Promise<User>;
   signup: (email: string, password: string, invite: string) => Promise<User>;
   logout: () => Promise<void>;
@@ -21,6 +23,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { setLang, lang } = useI18n();
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const userRef = useRef<User | null>(null);
+  userRef.current = user;
   const langRef = useRef(lang);
   langRef.current = lang;
 
@@ -45,7 +50,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => undefined)
       .finally(() => alive && setLoading(false));
-    onUnauthorized(() => setUser(null));
+    onUnauthorized(() => {
+      if (userRef.current) setSessionExpired(true);
+      setUser(null);
+    });
     return () => {
       alive = false;
       onUnauthorized(null);
@@ -55,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (email: string, password: string) => {
       const u = await api.login(email, password);
+      setSessionExpired(false);
       setUser(u);
       await adoptAccountLanguage();
       return u;
@@ -64,6 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signup = useCallback(async (email: string, password: string, invite: string) => {
     const u = await api.signup(email, password, invite);
+    setSessionExpired(false);
     setUser(u);
     // A new account takes the language chosen while signing up.
     try {
@@ -93,8 +103,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, login, signup, logout, persistLanguage }),
-    [user, loading, login, signup, logout, persistLanguage],
+    () => ({ user, loading, sessionExpired, login, signup, logout, persistLanguage }),
+    [user, loading, sessionExpired, login, signup, logout, persistLanguage],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
