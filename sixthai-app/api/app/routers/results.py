@@ -81,14 +81,19 @@ def _maybe_reveal(db: Session, call: Call) -> None:
 def feedback(body: FeedbackIn, user: User = Depends(current_user),
              db: Session = Depends(get_db)) -> dict[str, Any]:
     m, call = own_moment(db, user, body.moment_id)
+    if call.eval_mode and call.revealed:
+        # Once kind and cues are visible a new rating is no longer blind.
+        raise HTTPException(409, "already_revealed")
+    blind = not views.is_revealed(call)
     row = db.execute(select(Feedback).where(Feedback.user_id == user.id,
                                             Feedback.moment_id == m.id)).scalar_one_or_none()
     if row is None:
         db.add(Feedback(user_id=user.id, call_id=call.id, moment_id=m.id, rating=body.rating,
-                        comment=body.comment))
+                        comment=body.comment, blind=blind))
     else:
         row.rating = body.rating
         row.comment = body.comment
+        row.blind = blind
     db.flush()
     _maybe_reveal(db, call)
     db.commit()

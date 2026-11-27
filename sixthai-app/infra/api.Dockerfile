@@ -21,8 +21,10 @@ COPY sixthai-spike/requirements.txt /tmp/spike-requirements.txt
 RUN grep -v -E '^(pytest|ruff|mypy)' /tmp/spike-requirements.txt > /tmp/spike-runtime.txt \
  && pip install -r /tmp/spike-runtime.txt
 
-COPY sixthai-app/api/requirements.txt /tmp/api-requirements.txt
-RUN pip install -r /tmp/api-requirements.txt
+# Exact versions, taken from the venv the tests ran in. requirements.txt stays the loose list
+# the lock is made from.
+COPY sixthai-app/api/requirements.lock /tmp/api-requirements.lock
+RUN pip install -r /tmp/api-requirements.lock
 
 COPY sixthai-spike/sixthai /srv/spike/sixthai
 COPY sixthai-app/api /srv/api

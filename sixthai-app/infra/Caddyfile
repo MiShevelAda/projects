@@ -7,7 +7,16 @@
 
 	log {
 		output stdout
-		format json
+		# The upload file name can name the person or company on the call, so it is never
+		# logged. Cookie and Authorization are already redacted by Caddy by default.
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Filename delete
+				request>headers>X-Csrf-Token delete
+				request>headers>Cookie delete
+			}
+		}
 	}
 
 	header {

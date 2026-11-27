@@ -21,6 +21,10 @@ services:
   caddy:
     <<: [*restart, *logging]
     image: caddy:2
+    # A fixed address, so the api can trust X-Forwarded-For from Caddy and from nothing else.
+    networks:
+      default:
+        ipv4_address: ${CADDY_IP:-172.30.10.10}
     ports:
       - "80:80"
       - "443:443"
@@ -76,7 +80,9 @@ services:
       REDIS_URL: redis://redis:6379/0
       DATA_DIR: /data
       COOKIE_SECURE: "true"
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+    # Trust proxy headers only from Caddy's fixed address. uvicorn takes IPs or CIDR ranges
+    # here, not service names, so CADDY_IP must stay inside PROXY_SUBNET below.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "${CADDY_IP:-172.30.10.10}"]
     expose:
       - "8000"
     volumes:
@@ -223,6 +229,14 @@ services:
       retries: 3
       start_period: 30m
     mem_limit: 256m
+
+networks:
+  default:
+    # A fixed subnet so Caddy can have a fixed address (see caddy and api above). Change
+    # PROXY_SUBNET in .env only if it collides with a network on the server.
+    ipam:
+      config:
+        - subnet: ${PROXY_SUBNET:-172.30.10.0/24}
 
 volumes:
   uploads:

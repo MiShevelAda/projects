@@ -63,6 +63,32 @@ def delete_all_files(call_id: str) -> None:
     shutil.rmtree(clips_dir(call_id), ignore_errors=True)
 
 
+def _tree_bytes(root: Path, skip: Path | None = None) -> int:
+    total = 0
+    if not root.is_dir():
+        return 0
+    for p in root.rglob("*"):
+        if skip is not None and p.is_relative_to(skip):
+            continue
+        try:
+            if p.is_file() and not p.is_symlink():
+                total += p.stat().st_size
+        except OSError:  # removed while counting
+            continue
+    return total
+
+
+def bytes_stored(call_id: str) -> int:
+    """What a call holds on disk for the user quota: chunks, the assembled source and clips.
+    The engine work folder is left out: it is temporary and not the user's upload."""
+    return _tree_bytes(call_dir(call_id), skip=work_dir(call_id)) + _tree_bytes(
+        clips_dir(call_id))
+
+
+def is_call_id(name: str) -> bool:
+    return bool(_ID.match(name))
+
+
 def ext_from_filename(name: str | None) -> str | None:
     if not name or "." not in name:
         return None

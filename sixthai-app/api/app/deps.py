@@ -11,9 +11,9 @@ from .security import SESSION_COOKIE, read_token
 
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     token = request.cookies.get(SESSION_COOKIE)
-    uid = read_token(token) if token else None
-    user = db.get(User, uid) if uid else None
-    if user is None:
+    claims = read_token(token) if token else None
+    user = db.get(User, claims[0]) if claims else None
+    if user is None or claims is None or user.token_version != claims[1]:
         raise HTTPException(401, "not_authenticated")
     return user
 

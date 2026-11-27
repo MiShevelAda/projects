@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -43,6 +44,9 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(16), default="user")
     retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     language: Mapped[str] = mapped_column(String(4), default="en")
+    # In every session token. Bumped on logout and password change, which ends every
+    # session issued before.
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     calls: Mapped[list[Call]] = relationship(back_populates="user", cascade="all, delete-orphan",
                                              passive_deletes=True)
@@ -94,6 +98,15 @@ class Call(Base):
     delete_after: Mapped[datetime] = mapped_column(DateTime, index=True)
 
     user: Mapped[User] = relationship(back_populates="calls")
+
+
+class CallCreation(Base):
+    """Append-only: one row per created call, kept when the call is deleted, so the daily
+    limit cannot be reset by deleting calls. Holds no call content."""
+    __tablename__ = "call_creations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class UploadChunk(Base):
@@ -173,6 +186,9 @@ class Feedback(Base):
     moment_id: Mapped[str] = mapped_column(ForeignKey("moments.id", ondelete="CASCADE"))
     rating: Mapped[str] = mapped_column(String(8))
     comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # True when the rating was made with the moment's kind and cues still hidden. Only these
+    # count in the admin stats.
+    blind: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 

@@ -13,7 +13,7 @@ from .config import get_settings
 from .db import Base, get_engine, session_scope
 from .models import User
 from .routers import account, admin, auth, calls, results
-from .security import CSRF_COOKIE, CSRF_HEADER, csrf_ok, hash_password, new_csrf, warn_if_no_secret
+from .security import CSRF_COOKIE, CSRF_HEADER, check_secrets, csrf_ok, hash_password, new_csrf
 
 log = logging.getLogger("sixthai.api")
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
@@ -52,10 +52,10 @@ def bootstrap_admin() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    check_secrets()  # raises before anything else when COOKIE_SECURE=true and a secret is weak
     s = get_settings()
     s.uploads_dir.mkdir(parents=True, exist_ok=True)
     s.clips_dir.mkdir(parents=True, exist_ok=True)
-    warn_if_no_secret()
     if s.migrate_on_start:
         migrate()
     bootstrap_admin()

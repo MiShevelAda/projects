@@ -30,6 +30,15 @@ class Settings(BaseSettings):
     max_chunk_mb: int = 8
     login_attempts: int = 10
     login_window_s: int = 900
+    login_account_attempts: int = 20
+    login_ip_attempts: int = 50
+    hash_concurrency: int = 4
+    user_quota_mb: int = 6144
+    max_media_duration_s: int = 7200
+    max_video_width: int = 4096
+    max_video_height: int = 4096
+    raw_failed_retention_days: int = 3
+    stop_wait_s: float = 15.0
 
     @property
     def db_url(self) -> str:

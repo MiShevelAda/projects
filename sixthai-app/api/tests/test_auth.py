@@ -54,7 +54,7 @@ def test_signup_short_password_and_taken_email(admin: TestClient):
     r = c.post("/api/auth/signup", json={"email": "admin@example.com",
                                          "password": "long-password-1", "invite_code": code},
                headers=csrf(c))
-    assert r.status_code == 409
+    assert r.status_code == 400 and r.json() == {"detail": "signup_failed"}
 
 
 def test_login_logout(admin: TestClient):

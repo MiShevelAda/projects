@@ -49,7 +49,8 @@ def _rate(yes: int, n: int) -> float | None:
 def feedback_stats(db: Session) -> dict[str, Any]:
     rows = db.execute(select(Feedback.rating, Feedback.call_id, MomentRow.kind,
                              MomentRow.confidence, MomentRow.channels)
-                      .join(MomentRow, MomentRow.id == Feedback.moment_id)).all()
+                      .join(MomentRow, MomentRow.id == Feedback.moment_id)
+                      .where(Feedback.blind.is_(True))).all()
     arms: dict[str, dict[str, int]] = {k: {"yes": 0, "no": 0, "unsure": 0}
                                        for k in ("flagged", "control")}
     by_conf = {k: [0, 0] for k in ("high", "medium", "low")}

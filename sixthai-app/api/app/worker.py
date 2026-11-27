@@ -125,7 +125,9 @@ def _fail(db: Session, call_id: str, run_id: int, e: Exception) -> None:
         storage.delete_all_files(call_id)
         return
     step = call.step or "starting"
-    detail = f"{type(e).__name__}: {str(e)[:220]}"
+    # Exception messages can carry transcript words or paths, so admins see only the type
+    # and the step.
+    detail = f"{type(e).__name__} at {step}"
     log.error("job for call %s failed at %s: %s", call_id, step, type(e).__name__)
     call.status = "failed"
     user_msg = str(e) if isinstance(e, UserFacingError) else (
@@ -287,13 +289,27 @@ def _point(text: str | None, has_flagged: bool) -> tuple[str | None, float | Non
     return text, at
 
 
+def balance(moments: list[Any]) -> list[Any]:
+    """Evaluation mode shows flagged and random cards in equal numbers, so the count of
+    cards tells nothing. When the engine found fewer matched random moments than flagged
+    ones, the flagged list is cut to the same number, keeping the highest scored; extra
+    random moments are cut the same way, in engine order."""
+    flagged = [m for m in moments if m.kind == "flagged"]
+    controls = [m for m in moments if m.kind != "flagged"]
+    n = min(len(flagged), len(controls))
+    keep = sorted(flagged, key=lambda m: -float(m.score))[:n] + controls[:n]
+    kept = {id(m) for m in keep}
+    return [m for m in moments if id(m) in kept]
+
+
 def _store_phase2(job: _Job, p2: dict[str, Any]) -> None:
     db, call = job.db, job.call
     if not _alive(db, call.id):
         raise JobCancelled()
     utts = p2["utterances"]
     sentiments: dict[int, dict[str, Any]] = p2["sentiments"]
-    moments = sorted(p2["moments"], key=lambda m: (m.start, m.end, m.utt_index))
+    found = balance(list(p2["moments"])) if call.eval_mode else list(p2["moments"])
+    moments = sorted(found, key=lambda m: (m.start, m.end, m.utt_index))
     order = list(range(len(moments)))
     secrets.SystemRandom().shuffle(order)  # per call, never by kind
     db.execute(delete(MomentRow).where(MomentRow.call_id == call.id))

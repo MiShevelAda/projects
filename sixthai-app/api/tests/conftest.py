@@ -85,6 +85,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setenv("ADMIN_EMAIL", "admin@example.com")
     monkeypatch.setenv("ADMIN_PASSWORD", "admin-password-1")
     monkeypatch.setenv("MIGRATE_ON_START", "false")
+    monkeypatch.setenv("STOP_WAIT_S", "3")
     monkeypatch.setenv("HF_HUB_DISABLE_XET", "1")
     get_settings.cache_clear()
     app_db.reset_caches()

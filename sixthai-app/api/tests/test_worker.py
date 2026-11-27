@@ -139,7 +139,8 @@ def test_failure_is_recorded(user: TestClient, fake_engine, tmp_path: Path,
     assert st["status"] == "failed"
     assert "reading_voice" in st["error"] and "voice model broke" not in st["error"]
     failed = admin.get("/api/admin/failed").json()
-    assert failed[0]["call_id"] == cid and "voice model broke" in failed[0]["error"]
+    assert failed[0]["call_id"] == cid and failed[0]["error"] == "RuntimeError at reading_voice"
+    assert "voice model broke" not in failed[0]["error"]
     assert failed[0]["step_log"]
     # resumable: fix the cause and process again; finished steps are reused
     monkeypatch.undo()
