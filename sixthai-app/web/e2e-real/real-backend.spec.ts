@@ -106,6 +106,7 @@ test('short call: zero moments shows a sensible empty state', async ({ page }) =
   const deb = await (await page.request.get(`/api/calls/${id}/debrief`)).json();
   note({ event: 'short_debrief', revealed: deb.revealed, moments: deb.moments.length, summary: deb.summary });
   expect(deb.revealed).toBe(true);
+  expect(deb.summary).not.toMatch(/\[\d+:\d\d\]/);
   // Delete
   await page.getByRole('button', { name: 'Delete this call' }).click();
   await page.getByRole('button', { name: 'Delete for good' }).click();
@@ -166,6 +167,8 @@ test('long call: full flow with moments, rating, reveal, German, delete', async 
   await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Top line' })).toBeVisible();
   const revealed = await (await page.request.get(`/api/calls/${id}/debrief`)).json();
+  expect(revealed.summary).not.toMatch(/\[\d+:\d\d\]/);
+  expect(revealed.point_to_check?.text ?? '').not.toMatch(/\[\d+:\d\d\]/);
   note({ event: 'revealed', revealed: revealed.revealed, cues: revealed.moments.filter((m: { cues?: string[] }) => m.cues).map((m: { cues: string[] }) => m.cues) });
 
   // Raw upload is gone after processing (DELETE_RAW_AFTER_PROCESSING), clips may remain.

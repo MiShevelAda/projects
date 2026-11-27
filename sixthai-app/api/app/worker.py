@@ -267,6 +267,18 @@ def quality_from(call: Call, p2: dict[str, Any]) -> dict[str, Any]:
     return {"video": "limited" if notes else "good", "notes": notes}
 
 
+def _plain_stamps(text: str, keep: bool) -> str:
+    """The engine cites times as [mm:ss]. Show them as (m:ss), or drop them when there is
+    nothing to point at (a call with no flagged moment still got a [00:00] in the summary)."""
+    if not keep:
+        return re.sub(r"\s*\[\d{1,3}:\d{2}\]", "", text)
+    return _STAMP.sub(lambda m: f"({int(m.group(1))}:{m.group(2)})", text)
+
+
+def _unique(items: list[str]) -> list[str]:
+    return list(dict.fromkeys(items))
+
+
 def _point(text: str | None, has_flagged: bool) -> tuple[str | None, float | None]:
     if not text or not has_flagged:
         return None, None
@@ -292,7 +304,7 @@ def _store_phase2(job: _Job, p2: dict[str, Any]) -> None:
         db.add(MomentRow(call_id=call.id, position=pos, kind=m.kind, utt_index=m.utt_index,
                          start_s=round(m.start, 3), end_s=round(m.end, 3), quote=m.quote,
                          before=before, after=after, channels=list(m.channels),
-                         confidence=m.confidence, cues=list(m.cues), score=float(m.score),
+                         confidence=m.confidence, cues=_unique(list(m.cues)), score=float(m.score),
                          quality_flags=list(m.quality_flags)))
     rows = db.execute(select(UtteranceRow).where(UtteranceRow.call_id == call.id)).scalars()
     for row in rows:
@@ -314,8 +326,10 @@ def _store_phase2(job: _Job, p2: dict[str, Any]) -> None:
         app_caveats.append(FEW_UTTS_CAVEAT)
     db.execute(delete(Debrief).where(Debrief.call_id == call.id))
     db.add(Debrief(
-        call_id=call.id, summary=d.get("summary", ""), point_text=point_text,
-        point_at_s=point_at, next_questions=list(d.get("next_questions", [])),
+        call_id=call.id, summary=_plain_stamps(d.get("summary", ""), has_flagged),
+        point_text=_plain_stamps(point_text, has_flagged) if point_text else None,
+        point_at_s=point_at,
+        next_questions=[_plain_stamps(q, has_flagged) for q in d.get("next_questions", [])],
         engine_caveats=list(d.get("caveats", [])), app_caveats=app_caveats,
         topics=topics_from(sentiments), quality=quality_from(call, p2),
         text_series=[{"t": round((u.start + u.end) / 2, 2),
