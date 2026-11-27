@@ -1,0 +1,60 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$PUBLIC_HOSTNAME} {
+	encode gzip zstd
+
+	log {
+		output stdout
+		format json
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# Next.js needs inline styles and inline scripts for hydration unless nonces are set up.
+		# Tighten with nonces later. media-src allows clips from the same origin only.
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		-Server
+	}
+
+	# Custom page when a backend is down.
+	handle_errors {
+		@down expression {err.status_code} in [502, 503, 504]
+		handle @down {
+			root * /srv/errors
+			rewrite * /unavailable.html
+			file_server {
+				status {err.status_code}
+			}
+		}
+	}
+
+	# Chunk uploads are at most 8 MB each; leave headroom.
+	handle /api/* {
+		request_body {
+			max_size 12MB
+		}
+		reverse_proxy api:8000 {
+			health_uri /api/health
+			health_interval 30s
+			transport http {
+				response_header_timeout 120s
+			}
+		}
+	}
+
+	handle {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy web:3000 {
+			health_uri /
+			health_interval 30s
+		}
+	}
+}
