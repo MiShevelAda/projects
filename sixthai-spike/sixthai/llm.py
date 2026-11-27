@@ -20,6 +20,10 @@ BANNED_WORDS = (
     "lying", "lied", "lie", "liar", "deceit", "deceive", "deceptive", "dishonest",
     "angry", "afraid", "nervous", "anxious", "fear", "scared", "furious",
     "sad", "upset", "happy", "ashamed", "guilty", "contempt", "disgust",
+    "honest", "truthful", "uncomfortable", "hesitant", "reluctant", "worried", "frustrated",
+    "stressed", "doubt", "sceptical", "skeptical",
+    "lügt", "lüge", "nervös", "Angst", "ängstlich", "wütend", "ehrlich", "unehrlich",
+    "gestresst",
 )
 _BANNED_RE = re.compile(r"\b(" + "|".join(BANNED_WORDS) + r")\b", re.IGNORECASE)
 
@@ -41,12 +45,13 @@ DEBRIEF_SYSTEM = (
     "You write a short debrief of a call for the person who was on it. You receive JSON with "
     "topics, moments to check (each with a timestamp in seconds, a quote and observed "
     "movement cues) and call metadata. Return ONLY a JSON object, no prose, no code fences: "
-    '{"summary": "<at most 3 sentences>", "likely_unspoken_concern": "<one sentence>", '
+    '{"summary": "<at most 3 sentences>", "point_to_check": "<one sentence>", '
     '"next_questions": ["<open question>", ...], "caveats": ["<caveat>", ...]}. '
     "Rules. Give 2 to 3 open next_questions. Every claim in every field must cite a timestamp "
     "in the form [mm:ss] taken from the input. Never name an emotion as a fact. Never state or "
     "imply that anyone is lying or being dishonest. Describe only observed movements and words, "
-    "and phrase the unspoken concern as a possibility to check, not a conclusion. Caveats must "
+    "and write point_to_check as one possibility to ask about, in this form: 'At [mm:ss] the words "
+    "were agreeing while voice and face moved differently. You could ask about X.' Caveats must "
     "say that cues are movements, not feelings, and note the small sample if the input is small. "
     "Short plain sentences. No dashes used as punctuation."
 )
@@ -140,15 +145,15 @@ class _MockMessages:
             first = moments[0]
             summary = (f"{len(moments)} moments are worth checking, the first at "
                        f"{stamp(first['start'])}.")
-            concern = (f"The words at {stamp(first['start'])} were agreeable while the "
-                       "observed movements pointed the other way. Worth asking about.")
+            point = (f"At {stamp(first['start'])} the words were agreeing while voice and "
+                       "face moved differently. You could ask about the timing.")
         else:
             summary = "No moments were flagged in this call [00:00]."
-            concern = "Nothing to report [00:00]."
+            point = "Nothing to report [00:00]."
         topic_line = ", ".join(topics[:3]) if topics else "none found"
         return {
             "summary": summary + f" Topics: {topic_line} [00:00].",
-            "likely_unspoken_concern": concern,
+            "point_to_check": point,
             "next_questions": [
                 "What would need to be true for this to go ahead as discussed?",
                 "Is there anything about the timing that has not been said yet?",
@@ -219,9 +224,9 @@ def validate_debrief(raw: Any) -> dict[str, Any]:
         raise SchemaError("summary must be text")
     if len([s for s in re.split(r"(?<=[.!?])\s+", summary.strip()) if s]) > 3:
         raise SchemaError("summary has more than 3 sentences")
-    concern = raw.get("likely_unspoken_concern")
-    if not isinstance(concern, str) or not concern.strip():
-        raise SchemaError("likely_unspoken_concern must be text")
+    point = raw.get("point_to_check")
+    if not isinstance(point, str) or not point.strip():
+        raise SchemaError("point_to_check must be text")
     qs = raw.get("next_questions")
     if not isinstance(qs, list) or not 2 <= len(qs) <= 3 or not all(
             isinstance(q, str) and q.strip() for q in qs):
@@ -229,13 +234,13 @@ def validate_debrief(raw: Any) -> dict[str, Any]:
     cav = raw.get("caveats")
     if not isinstance(cav, list) or not cav or not all(isinstance(c, str) for c in cav):
         raise SchemaError("caveats must be a non-empty list of strings")
-    text = " ".join([summary, concern, *qs, *cav])
+    text = " ".join([summary, point, *qs, *cav])
     hit = _BANNED_RE.search(text)
     if hit:
         raise SchemaError(f"banned word in output: {hit.group(0)}")
     if chr(0x2014) in text or chr(0x2013) in text:
         raise SchemaError("dashes are not allowed")
-    return {"summary": summary.strip(), "likely_unspoken_concern": concern.strip(),
+    return {"summary": summary.strip(), "point_to_check": point.strip(),
             "next_questions": [q.strip() for q in qs], "caveats": [c.strip() for c in cav]}
 
 

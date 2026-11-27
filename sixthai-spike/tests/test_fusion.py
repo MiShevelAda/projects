@@ -1,6 +1,7 @@
 import re
 
 import numpy as np
+import pytest
 
 from sixthai.events import detect_body_events, detect_face_events, detect_voice_events
 from sixthai.fusion import CUE_TEXT, find_moments
@@ -31,10 +32,10 @@ NEGATIVE_TEXT = {"text_sentiment": -0.6, "is_agreement_phrase": False}
 MAP = {"S1": 0, "S2": 1}
 
 
-def run(utts, sents, events, faces=None, video=True, seed=0, smap=MAP):
+def run(utts, sents, events, faces=None, video=True, seed=0, smap=MAP, **kw):
     faces = [good_face()] if faces is None else faces
     return find_moments(utts, sents, events, faces, video, seed, counterpart={"S2"},
-                        speaker_face_map=smap)
+                        speaker_face_map=smap, **kw)
 
 
 def flagged(ms):
@@ -121,9 +122,10 @@ def test_events_outside_window_or_other_speaker_ignored():
 
 def test_user_side_never_flagged():
     u = utt(1, "S1", 10.0, 12.0)
+    other = utt(2, "S2", 30.0, 32.0, "ok")
     events = [ev("face", "AU4_micro", 11, 11.2, spk="S1"), ev("voice", "pitch_down", 10, 12,
                                                              spk="S1")]
-    assert run([u], {1: AGREE}, events) == []
+    assert run([u, other], {1: AGREE}, events) == []
 
 
 # ---------------------------------------------------------------- audio only and no face
@@ -158,12 +160,16 @@ def test_merge_closer_than_five_seconds():
                    ev("voice", "pitch_down", u.start, u.end)]
     f = flagged(run([u1, u2, u3, *background()], {1: AGREE, 2: AGREE, 3: AGREE}, events))
     assert len(f) == 2
-    assert f[0].start == 9.0 and f[0].end == 20.0
+    assert f[0].start == 9.0 and f[0].end == 14.0      # one utterance's window, not the union
     assert any(q == "merged_utts_1_2" for q in f[0].quality_flags)
 
 
 def test_controls_match_count_are_unflagged_and_seeded():
     sc = make_fusion_scenario(seed=3)
+    # Controls come only from agreeing replies; give the draw more than it needs.
+    for u in sc.utterances:
+        if u.speaker == "S2" and u.index not in sc.mismatch:
+            sc.sentiments[u.index] = {"text_sentiment": 0.5, "is_agreement_phrase": False}
     events = (detect_voice_events(sc.voice, sc.utterances)
               + detect_face_events(sc.faces, sc.speaker_face_map)
               + detect_body_events(sc.bodies, sc.speaker_face_map))
@@ -193,7 +199,9 @@ def test_too_few_control_candidates():
 
 
 def test_empty_inputs():
-    assert find_moments([], {}, [], [], False, counterpart={"S2"}) == []
+    with pytest.raises(ValueError):
+        find_moments([], {}, [], [], False, counterpart={"S2"})
+    assert find_moments([utt(1, "S2", 1, 2, "ok")], {}, [], [], False, counterpart={"S2"}) == []
 
 
 # ---------------------------------------------------------------- end to end
@@ -226,3 +234,91 @@ def test_cues_are_movements_not_feelings():
                           counterpart={"S2"}, speaker_face_map=sc.speaker_face_map):
         for cue in m.cues:
             assert not BANNED.search(cue), cue
+
+
+# ---------------------------------------------------------------- review fixes
+def _two_flags():
+    u = utt(1, "S2", 10.0, 12.0)
+    return u, [ev("face", "AU4_micro", 11.0, 11.2), ev("voice", "pitch_down", 10, 12)]
+
+
+def test_unmapped_counterpart_is_no_face_even_with_one_face_and_no_map():
+    """A face that carries jaw data but does not track the counterpart's speech must not be
+    assumed to be the counterpart. Fusion falls back to the audio rule, capped at low."""
+    u, events = _two_flags()
+    face = good_face()
+    face.au["jaw_open"] = np.full(face.t.size, 0.1)     # never moves: mapping leaves S2 out
+    f = flagged(find_moments([u], {1: AGREE}, events, [face], True, counterpart={"S2"}))
+    assert len(f) == 1 and f[0].confidence == "low" and f[0].channels == ["voice"]
+    assert "no_face_found" in f[0].quality_flags
+
+
+def test_counterpart_missing_from_map_falls_back_to_audio_rule():
+    u, events = _two_flags()
+    f = flagged(run([u], {1: AGREE}, events, smap={"S1": 1}))
+    assert f[0].confidence == "low" and f[0].channels == ["voice"]
+
+
+def test_counterpart_without_utterances_raises():
+    with pytest.raises(ValueError, match="S3"):
+        find_moments([utt(1, "S2", 10, 12)], {}, [], [], False, counterpart={"S3"})
+
+
+def test_controls_only_agreeing_and_matched_on_word_count():
+    u, events = _two_flags()
+    u.text = "yes that sounds good to me"                       # 6 words
+    agree = [utt(20 + k, "S2", 40 + 8 * k, 42 + 8 * k, " ".join(["w"] * n))
+             for k, n in enumerate([2, 6, 12, 7])]
+    neutral = [utt(40 + k, "S2", 100 + 8 * k, 102 + 8 * k, "w w w w w w") for k in range(5)]
+    sents = {1: AGREE, **{x.index: AGREE for x in agree}, **{x.index: NEUTRAL for x in neutral}}
+    ms = run([u, *agree, *neutral], sents, events)
+    ctl = [m for m in ms if m.kind == "control"]
+    assert [m.utt_index for m in ctl] == [21]                 # the 6-word agreeing reply
+
+
+def test_controls_shortfall_never_filled_from_non_agreeing(caplog):
+    u1, u2 = utt(1, "S2", 10, 12), utt(2, "S2", 30, 32)
+    events = []
+    for x in (u1, u2):
+        events += [ev("face", "AU4_micro", x.start + 0.5, x.start + 0.7),
+                   ev("voice", "pitch_down", x.start, x.end)]
+    others = [utt(50, "S2", 60, 62, "ok sure"), *background(5, start=80)]
+    sents = {1: AGREE, 2: AGREE, 50: AGREE}
+    with caplog.at_level("WARNING"):
+        ms = run([u1, u2, *others], sents, events)
+    assert len(flagged(ms)) == 2
+    assert [m.utt_index for m in ms if m.kind == "control"] == [50]
+    assert "control" in caplog.text
+
+
+def test_merged_moment_shows_one_utterance():
+    u1, u2 = utt(1, "S2", 10, 12, "fine by me"), utt(2, "S2", 16, 18, "yes good")
+    events = [ev("face", "AU4_micro", 10.5, 10.7, z=3.5), ev("voice", "pitch_down", 10, 12, z=3),
+              ev("face", "AU4_micro", 16.5, 16.7, z=6), ev("voice", "pitch_down", 16, 18, z=6),
+              ev("body", "lean_back", 15.5, 16.5)]
+    f = flagged(run([u1, u2, *background()], {1: AGREE, 2: AGREE}, events))
+    assert len(f) == 1
+    m = f[0]
+    assert (m.utt_index, m.start, m.end, m.quote) == (2, 15.0, 20.0, "yes good")
+    assert "merged_utts_1_2" in m.quality_flags
+    assert m.channels == ["body", "face", "voice"] and m.confidence == "high"
+
+
+def test_merged_confidence_comes_from_best_single_utterance():
+    u1, u2 = utt(1, "S2", 10, 12), utt(2, "S2", 16, 18)
+    events = [ev("face", "AU4_micro", 10.5, 10.7, z=8), ev("voice", "pitch_down", 10, 12, z=8),
+              ev("face", "AU4_micro", 16.5, 16.7, z=3), ev("body", "lean_back", 16.0, 16.5)]
+    m = flagged(run([u1, u2, *background()], {1: AGREE, 2: AGREE}, events))[0]
+    assert m.utt_index == 1 and m.channels == ["face", "voice"] and m.confidence == "medium"
+
+
+def test_body_channel_needs_visible_shoulders():
+    from sixthai.synth import make_body_series
+
+    u = utt(1, "S2", 10.0, 12.0)
+    events = [ev("face", "AU4_micro", 11.0, 11.2), ev("body", "freeze", 11, 13)]
+    bs, _ = make_body_series(120, 25, [], seed=2, face_id=1)
+    assert len(flagged(run([u], {1: AGREE}, events, bodies=[bs]))) == 1
+    bs.torso_size[(bs.t > 5) & (bs.t < 13)] = np.nan          # shoulders out of frame
+    f = run([u], {1: AGREE}, events, bodies=[bs])
+    assert flagged(f) == []

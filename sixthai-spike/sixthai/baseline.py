@@ -17,7 +17,7 @@ EPS = 1e-6
 LONG_CALL_S = 8 * 60.0
 SKIP_HEAD_S = 60.0
 MIN_BASELINE_N = 20   # frames; below this a frame-level baseline is not trusted
-MIN_BASELINE_N_UTT = 5  # utterances; below this an utterance-level baseline is not trusted
+MIN_BASELINE_N_UTT = 10  # utterances; below this an utterance-level baseline is not trusted
 
 
 def baseline_mask(times: np.ndarray, call_duration: float | None = None) -> np.ndarray:
@@ -54,6 +54,7 @@ def robust_z(
     call_duration: float | None = None,
     min_n: int = MIN_BASELINE_N,
     scale_floor: float = 0.0,
+    rel_floor: float = 0.0,
 ) -> np.ndarray:
     """Robust z-scores of `x` against its own baseline.
 
@@ -63,7 +64,8 @@ def robust_z(
 
     `scale_floor` is a lower bound on 1.4826*MAD. It defaults to 0 (the SPEC formula). It exists
     for signals that sit at exactly zero most of the time (a blendshape that never fires has
-    MAD = 0, and then any flicker would score z in the thousands).
+    MAD = 0, and then any flicker would score z in the thousands). `rel_floor` is a second lower
+    bound, as a share of the absolute median (3% of a speaker's median pitch, for example).
     """
     if isinstance(x, np.ndarray):
         arr = x.astype(float, copy=False)
@@ -85,6 +87,6 @@ def robust_z(
     if use.sum() < min_n:
         return out
     med, mad = median_mad(arr[use])
-    scale = max(MAD_SCALE * mad, scale_floor)
+    scale = max(MAD_SCALE * mad, scale_floor, rel_floor * abs(med))
     out[finite] = (arr[finite] - med) / (scale + EPS)
     return out

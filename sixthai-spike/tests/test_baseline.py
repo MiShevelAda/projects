@@ -69,3 +69,10 @@ def test_constant_signal_and_scale_floor():
 def test_shape_mismatch_raises():
     with pytest.raises(ValueError):
         robust_z(np.zeros(30), np.zeros(10))
+
+
+def test_relative_scale_floor():
+    x = np.full(20, 200.0)
+    x[-1] = 200.4
+    z = robust_z(x, rel_floor=0.03)
+    assert z[-1] == pytest.approx(0.4 / 6.0, rel=1e-3)

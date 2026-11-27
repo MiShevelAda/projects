@@ -129,7 +129,7 @@ def moments() -> list[Moment]:
 
 
 DEB = {"summary": "One moment at [01:02] has agreeable words. Cues differ.",
-       "likely_unspoken_concern": "Possible open point about timing at [01:02].",
+       "point_to_check": "At [01:02] the words were agreeing while voice and face moved differently. You could ask about timing.",
        "next_questions": ["What is the timeline?", "Who else signs off?"],
        "caveats": ["Cues are movements, not feelings."]}
 
@@ -146,12 +146,29 @@ def test_debrief_valid_and_prompt_rules() -> None:
     {"summary": "One. Two. Three. Four."},
     {"next_questions": ["Only one?"]},
     {"summary": "The speaker was lying at [01:02]."},
-    {"likely_unspoken_concern": "They seem nervous at [01:02]."},
+    {"point_to_check": "They seem nervous at [01:02]."},
 ])
 def test_debrief_rejects_bad(patch: dict[str, Any]) -> None:
     c = FakeClient([json.dumps(DEB | patch)])
     with pytest.raises(llm.ModelOutputError):
         llm.write_debrief([], moments(), {}, client=c)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("word", ["honest", "truthful", "uncomfortable", "hesitant", "reluctant",
+                                  "worried", "frustrated", "stressed", "doubt", "sceptical",
+                                  "skeptical", "lügt", "lüge", "nervös", "Angst", "ängstlich",
+                                  "wütend", "ehrlich", "unehrlich", "gestresst"])
+def test_new_banned_words_rejected(word: str) -> None:
+    patch = {"point_to_check": f"At [01:02] they were {word} about it."}
+    c = FakeClient([json.dumps(DEB | patch)] * 3)
+    with pytest.raises(llm.ModelOutputError):
+        llm.write_debrief([], moments(), {}, client=c)  # type: ignore[arg-type]
+
+
+def test_prompt_uses_point_to_check_and_not_concern() -> None:
+    assert "point_to_check" in llm.DEBRIEF_SYSTEM
+    assert "concern" not in llm.DEBRIEF_SYSTEM.lower()
+    assert "likely_unspoken" not in llm.DEBRIEF_SYSTEM
 
 
 def test_debrief_retry_then_ok() -> None:

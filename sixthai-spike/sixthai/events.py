@@ -47,6 +47,12 @@ WEAK_WEIGHT = 0.5                      # SPEC: AU12 without AU6 = weak (0.5)
 SPEC_VOICE = {"pitch_low": -1.5, "pitch_high": 2.0, "rate_low": -1.5, "latency_high": 2.0}
 VOICE = {"pitch_low": -2.0, "pitch_high": 2.0, "rate_low": -2.0, "latency_high": 2.0}
 LATENCY_FLOOR_S = 0.05     # overlaps and instant replies are clamped before the log
+# Spread floors on 1.4826*MAD. A speaker whose values barely move would otherwise turn a tiny
+# wobble (200.0 Hz vs 200.4 Hz, or a 0.0 s vs 0.3 s reply) into z in the thousands or millions.
+PITCH_FLOOR_HZ = 5.0       # and at least PITCH_FLOOR_REL of the speaker's median pitch
+PITCH_FLOOR_REL = 0.03
+RATE_FLOOR_WPS = 0.3
+LOG_LATENCY_FLOOR = 0.3    # natural log units, about a factor of 1.35
 FILLED_PAUSES_MIN = 2      # SPEC: >= 2 in one utterance
 FILLED_PAUSES_OVER_MEDIAN = 2  # and at least this many above the speaker's own median
 RATE_MIN_WORDS = 3         # words per second is meaningless on a one-word "yes"
@@ -66,6 +72,9 @@ FREEZE_SMOOTH_S = 1.0
 FREEZE_MIN_S = 1.0       # SPEC is silent; 1 s of near stillness after 1 s smoothing
 TOUCH_DIST = 0.6         # wrist within 0.6 shoulder widths of the nose
 TOUCH_MIN_S = 0.5        # SPEC: >= 0.5 s
+SHOULDERS_MIN = 0.5      # body events only where shoulders are seen in >= 50% of frames
+SHOULDERS_PRE_S = 1.0    # of the event span widened like a fusion window
+SHOULDERS_POST_S = 2.0
 
 
 # ================================================================ shared helpers
@@ -269,9 +278,12 @@ def detect_voice_events(
         rate = np.where(rate_ok, np.array([_f(r.feat.rate_wps) for r in rows]), np.nan)
         lat = np.array([_f(r.feat.latency_s) for r in rows])
         log_lat = np.log(np.maximum(lat, LATENCY_FLOOR_S))  # NaN stays NaN
-        zp = robust_z(pitch, starts, call_duration, min_n=MIN_BASELINE_N_UTT)
-        zr = robust_z(rate, starts, call_duration, min_n=MIN_BASELINE_N_UTT)
-        zl = robust_z(log_lat, starts, call_duration, min_n=MIN_BASELINE_N_UTT)
+        zp = robust_z(pitch, starts, call_duration, min_n=MIN_BASELINE_N_UTT,
+                      scale_floor=PITCH_FLOOR_HZ, rel_floor=PITCH_FLOOR_REL)
+        zr = robust_z(rate, starts, call_duration, min_n=MIN_BASELINE_N_UTT,
+                      scale_floor=RATE_FLOOR_WPS)
+        zl = robust_z(log_lat, starts, call_duration, min_n=MIN_BASELINE_N_UTT,
+                      scale_floor=LOG_LATENCY_FLOOR)
         fp = np.array([r.feat.filled_pauses for r in rows], dtype=float)
         fp_med = float(np.median(fp)) if fp.size else 0.0
         fp_min = max(FILLED_PAUSES_MIN, fp_med + FILLED_PAUSES_OVER_MEDIAN)
@@ -311,7 +323,12 @@ def detect_body_events(
     speaker_face_map: Mapping[str, int],
     call_duration: float | None = None,
 ) -> list[Event]:
-    """Lean back, nodding stops, freeze and self-touch. Arms crossed is skipped in the spike."""
+    """Lean back, nodding stops, freeze and self-touch. Arms crossed is skipped in the spike.
+
+    Quality gate: an event is kept only if the shoulders (torso_size finite) are seen in at
+    least SHOULDERS_MIN of the frames from 1 s before to 2 s after it. Each kept event carries
+    that share in details["shoulders_visible"].
+    """
     inv = _face_to_speaker(speaker_face_map)
     events: list[Event] = []
     for bs in bodies:
@@ -319,12 +336,19 @@ def detect_body_events(
         if t.size < 3:
             continue
         spk = _label(bs.face_id, inv)
-        events += _lean_back(bs, t, spk, call_duration)
-        events += _nodding_stops(bs, t, spk)
-        events += _freeze(bs, t, spk, call_duration)
-        events += _self_touch(bs, t, spk)
+        mine = (_lean_back(bs, t, spk, call_duration) + _nodding_stops(bs, t, spk)
+                + _freeze(bs, t, spk, call_duration) + _self_touch(bs, t, spk))
+        _shoulders_gate(mine, bs, t)
+        events += mine
     events.sort(key=lambda e: (e.start, e.kind))
-    return events
+    return [e for e in events if e.details.get("shoulders_visible", 0.0) >= SHOULDERS_MIN]
+
+
+def _shoulders_gate(bodies_events: list[Event], bs: BodySeries, t: np.ndarray) -> None:
+    seen = np.isfinite(np.asarray(bs.torso_size, dtype=float))
+    for e in bodies_events:
+        m = (t >= e.start - SHOULDERS_PRE_S) & (t < e.end + SHOULDERS_POST_S)
+        e.details["shoulders_visible"] = round(float(seen[m].mean()) if m.any() else 0.0, 3)
 
 
 def _body(spk: str, kind: str, t: np.ndarray, i0: int, i1: int, dt: float, z: float,

@@ -101,8 +101,13 @@ def analyse_body(video_path: str, faces: list[FaceSeries]) -> list[BodySeries]:
     from mediapipe.tasks import python as mp_python
     from mediapipe.tasks.python import vision
 
+    from sixthai.face import mp_timestamps_ms
+
     fps = faces[0].fps
     n = len(faces[0].t)
+    # The face pass already read the real per-frame times (variable frame rate safe); every
+    # FaceSeries shares them, so pose results line up frame for frame.
+    ts_ms = mp_timestamps_ms(faces[0].t)
     options = vision.PoseLandmarkerOptions(
         base_options=mp_python.BaseOptions(model_asset_path=str(ensure_model())),
         running_mode=vision.RunningMode.VIDEO,
@@ -115,15 +120,13 @@ def analyse_body(video_path: str, faces: list[FaceSeries]) -> list[BodySeries]:
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         raise ValueError(f"cannot open video: {video_path}")
-    last_ms = -1
     with vision.PoseLandmarker.create_from_options(options) as lm:
         for i in range(n):
             ok, frame = cap.read()
             if not ok:
                 break
             h, w = frame.shape[:2]
-            ts = max(round(i * 1000.0 / fps), last_ms + 1)
-            last_ms = ts
+            ts = ts_ms[i]
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             res = lm.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts)
             poses = [[(p.x, p.y, p.visibility or 0.0) for p in pose] for pose in res.pose_landmarks]

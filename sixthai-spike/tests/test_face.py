@@ -105,3 +105,100 @@ def test_smoke_real_video():
     assert faces
     main = max(faces, key=lambda f: np.isfinite(f.box_h).sum())
     assert np.isfinite(main.box_h).mean() > 0.5
+
+
+def _rx(deg):
+    a = np.radians(deg)
+    m = np.eye(4)
+    m[1, 1], m[1, 2], m[2, 1], m[2, 2] = np.cos(a), -np.sin(a), np.sin(a), np.cos(a)
+    return m
+
+
+def test_head_pitch_frontal_has_no_180_wrap():
+    """A frontal face in a camera frame with y down and z into the scene is diag(1, -1, -1).
+    Its pitch must read near 0, not +-180, and a small nod around it must stay small."""
+    flip = np.diag([1.0, -1.0, -1.0, 1.0])
+    _, pitch, roll = head_pose_from_matrix(flip)
+    assert abs(pitch) < 1e-6 and abs(roll) < 1e-6
+    for deg in (-10, 10, 25):
+        _, p, _ = head_pose_from_matrix(flip @ _rx(deg))
+        assert abs(abs(p) - abs(deg)) < 1e-6 and abs(p) <= 90
+        _, p, _ = head_pose_from_matrix(_rx(deg))
+        assert p == pytest.approx(deg, abs=1e-6)
+
+
+# ---------------------------------------------------------------- tracks across a look-away
+def _row(cx, cy, h=120.0):
+    au = {k: 0.1 for k in [*AU_KEYS, "jaw_open"]}
+    au["box_cx"], au["box_cy"] = cx, cy
+    return {"au": au, "box_h": h, "pose": (0.0, 0.0, 0.0)}
+
+
+def test_look_away_longer_than_tracker_gap_keeps_one_face():
+    """Face A looks away for 2 s (50 frames at 25 fps, past the tracker's 30 frame gap) and
+    comes back in the same tile under a new tracker id. Face B is on screen throughout."""
+    tr = FaceTracker()
+    a, b = (100, 100, 220, 220), (500, 100, 620, 220)
+    rows = []
+    for f in range(200):
+        boxes = [b] if 50 <= f < 100 else [a, b]
+        ids = tr.update(boxes)
+        row = {}
+        for box, fid in zip(boxes, ids, strict=True):
+            row[fid] = _row((box[0] + box[2]) / 2 / 800, (box[1] + box[3]) / 2 / 450)
+        rows.append(row)
+    assert len({fid for r in rows for fid in r}) == 3        # the tracker alone splits A
+    series = build_series(rows, 25.0)
+    assert len(series) == 2
+    left = min(series, key=lambda s: np.nanmean(s.au["box_cx"]))
+    seen = np.isfinite(left.box_h)
+    assert seen[:50].all() and not seen[50:100].any() and seen[100:].all()
+
+
+def test_tracks_in_different_tiles_or_overlapping_are_not_merged():
+    rows = [{0: _row(0.25, 0.3)} for _ in range(40)]
+    rows += [{1: _row(0.75, 0.3)} for _ in range(40)]           # other tile, after a gap
+    rows += [{1: _row(0.75, 0.3), 2: _row(0.26, 0.3)} for _ in range(10)]
+    rows += [{2: _row(0.26, 0.3), 3: _row(0.25, 0.31)} for _ in range(10)]   # overlap in time
+    assert len(build_series(rows, 25.0)) == 3
+
+
+# ---------------------------------------------------------------- variable frame rate
+def test_clean_frame_times_falls_back_on_zero_or_backwards():
+    from sixthai.face import clean_frame_times, mp_timestamps_ms
+
+    assert clean_frame_times([0, 0, 0, 0], 25.0) == pytest.approx([0, 0.04, 0.08, 0.12])
+    assert clean_frame_times([0, 40, 30, 80, 200], 25.0) == pytest.approx(
+        [0, 0.04, 0.08, 0.12, 0.2])
+    ms = mp_timestamps_ms(np.array([0.0, 0.0004, 0.0009, 0.04, 0.0405]))
+    assert ms == [0, 1, 2, 40, 41]
+
+
+def test_variable_frame_rate_clip_uses_real_timestamps(tmp_path):
+    import shutil
+    import subprocess
+
+    import cv2
+
+    from sixthai.face import read_frame_times
+
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg absent")
+    cfr = tmp_path / "cfr.avi"
+    w = cv2.VideoWriter(str(cfr), cv2.VideoWriter_fourcc(*"MJPG"), 25, (64, 64))
+    for i in range(30):
+        w.write(np.full((64, 64, 3), i * 8, np.uint8))
+    w.release()
+    # 10 frames at 40 ms, 10 at 100 ms, 10 at 20 ms.
+    expr = "if(lt(N,10),N*0.04,if(lt(N,20),0.4+(N-10)*0.1,1.4+(N-20)*0.02))/TB"
+    vfr = tmp_path / "vfr.mkv"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(cfr), "-vf",
+                    f"settb=1/1000,setpts='{expr}'", "-fps_mode", "passthrough",
+                    "-enc_time_base", "1/1000", "-c:v", "libx264", "-bf", "0",
+                    "-pix_fmt", "yuv420p", str(vfr)], check=True)
+    t, fps = read_frame_times(str(vfr))
+    want = np.r_[np.arange(10) * 0.04, 0.4 + np.arange(10) * 0.1, 1.4 + np.arange(10) * 0.02]
+    assert len(t) == 30
+    assert np.abs(t - want).max() < 0.003
+    assert np.all(np.diff(t) > 0)
+    assert fps == pytest.approx(29 / want[-1], rel=0.02)

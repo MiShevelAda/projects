@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 
 import cv2
@@ -71,8 +72,22 @@ def blendshapes_to_au(scores: dict[str, float]) -> dict[str, float]:
     }
 
 
+def _fold90(deg: float) -> float:
+    """Fold an angle into -90..90. A head cannot pitch or roll past 90 degrees, so a reading
+    near +-180 means the camera frame is flipped (y down, z into the scene), not a turned head."""
+    if deg > 90.0:
+        return deg - 180.0
+    if deg < -90.0:
+        return deg + 180.0
+    return deg
+
+
 def head_pose_from_matrix(m: np.ndarray) -> tuple[float, float, float]:
-    """Yaw, pitch, roll in degrees from a 4x4 facial transformation matrix."""
+    """Yaw, pitch, roll in degrees from a 4x4 facial transformation matrix.
+
+    Pitch and roll are folded into -90..90 (see _fold90), so a frontal face reads near 0 in
+    either camera convention. Yaw already lies in -90..90. The sign of pitch may differ between
+    conventions; consumers use its size (gaze) or excursions either way (nods)."""
     r = np.asarray(m, dtype=float)[:3, :3]
     norms = np.linalg.norm(r, axis=0)
     norms[norms == 0] = 1.0
@@ -81,7 +96,7 @@ def head_pose_from_matrix(m: np.ndarray) -> tuple[float, float, float]:
     pitch = math.degrees(math.atan2(r[2, 1], r[2, 2]))
     yaw = math.degrees(math.atan2(-r[2, 0], sy))
     roll = math.degrees(math.atan2(r[1, 0], r[0, 0]))
-    return yaw, pitch, roll
+    return yaw, _fold90(pitch), _fold90(roll)
 
 
 def iou(a: Box, b: Box) -> float:
@@ -143,6 +158,121 @@ class FaceTracker:
         return out
 
 
+MERGE_MAX_DIST = 0.08     # normalised image units between where a track ends and the next starts
+MERGE_SIZE_RATIO = 1.5    # and box heights within this factor of each other
+EDGE_FRAMES = 5           # frames averaged at each end of a track for its position
+
+
+def next_frame_time(ms: float | None, i: int, prev: float, fps: float) -> float:
+    """Time (s) of frame `i` from its container timestamp (cv2.CAP_PROP_POS_MSEC).
+
+    A timestamp that is missing (0 after the first frame, NaN) or not later than the previous
+    frame's time `prev` is replaced by prev + 1/fps, so a file without timestamps comes out as
+    index / fps and a variable frame rate file keeps its real times.
+    """
+    step = 1.0 / fps if fps and fps > 0 else 0.04
+    v = float(ms) / 1000.0 if ms is not None and np.isfinite(ms) else math.nan
+    if np.isfinite(v) and (v > 0 or i == 0) and v > prev:
+        return v
+    return 0.0 if i == 0 else prev + step
+
+
+def clean_frame_times(ms: Sequence[float], fps: float) -> np.ndarray:
+    """next_frame_time over a whole clip."""
+    out = np.zeros(len(ms))
+    prev = -math.inf
+    for i, m in enumerate(ms):
+        prev = out[i] = next_frame_time(m, i, prev, fps)
+    return out
+
+
+def effective_fps(t: np.ndarray, nominal: float) -> float:
+    """Mean frame rate over the clip, so a variable frame rate file reports what it delivers."""
+    if t.size > 1 and t[-1] > t[0]:
+        return float((t.size - 1) / (t[-1] - t[0]))
+    return float(nominal)
+
+
+def mp_timestamps_ms(t: np.ndarray) -> list[int]:
+    """MediaPipe VIDEO mode needs strictly increasing integer milliseconds."""
+    out: list[int] = []
+    last = -1
+    for v in np.asarray(t, dtype=float):
+        ms = max(round(v * 1000.0), last + 1)
+        out.append(ms)
+        last = ms
+    return out
+
+
+def nominal_fps(cap: cv2.VideoCapture) -> float:
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    if not fps or fps <= 0 or math.isnan(fps):
+        return 25.0
+    return float(fps)
+
+
+def read_frame_times(video_path: str) -> tuple[np.ndarray, float]:
+    """Per-frame times (s) and effective fps, without decoding the images."""
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        raise ValueError(f"cannot open video: {video_path}")
+    fps = nominal_fps(cap)
+    ms: list[float] = []
+    while cap.grab():
+        ms.append(cap.get(cv2.CAP_PROP_POS_MSEC))
+    cap.release()
+    t = clean_frame_times(ms, fps)
+    return t, effective_fps(t, fps)
+
+
+def merge_tracks(rows: list[dict[int, dict]]) -> list[dict[int, dict]]:
+    """Join tracks that never overlap in time and sit in the same place (same grid tile).
+
+    The frame-to-frame tracker gives up after `max_gap` frames, so a look-away longer than
+    that (1.2 s at 25 fps) comes back as a new id. A later track is joined to an earlier one
+    when it starts after the earlier one (with everything already joined to it) ends, its
+    first position is within MERGE_MAX_DIST of the earlier one's last position, and the box
+    sizes match within MERGE_SIZE_RATIO. Tracks without box_cx / box_cy are left alone.
+    """
+    frames: dict[int, list[int]] = {}
+    for i, r in enumerate(rows):
+        for fid in r:
+            frames.setdefault(fid, []).append(i)
+
+    def pos(fid: int, idx: list[int]) -> tuple[float, float, float] | None:
+        pts = [rows[i][fid] for i in idx]
+        cx = [p["au"].get("box_cx", math.nan) for p in pts]
+        cy = [p["au"].get("box_cy", math.nan) for p in pts]
+        h = [p.get("box_h", math.nan) for p in pts]
+        if not np.isfinite(cx).any() or not np.isfinite(cy).any():
+            return None
+        return float(np.nanmean(cx)), float(np.nanmean(cy)), float(np.nanmedian(h))
+
+    groups: list[dict] = []   # {"root", "last", "end_pos"}
+    relabel: dict[int, int] = {}
+    for fid in sorted(frames, key=lambda k: frames[k][0]):
+        idx = frames[fid]
+        start = pos(fid, idx[:EDGE_FRAMES])
+        best, best_d = None, math.inf
+        if start is not None:
+            for g in groups:
+                if g["last"] >= idx[0] or g["end_pos"] is None:
+                    continue
+                gx, gy, gh = g["end_pos"]
+                d = math.hypot(start[0] - gx, start[1] - gy)
+                ratio = max(start[2], gh) / max(min(start[2], gh), 1e-6)
+                if d <= MERGE_MAX_DIST and ratio <= MERGE_SIZE_RATIO and d < best_d:
+                    best, best_d = g, d
+        end = pos(fid, idx[-EDGE_FRAMES:])
+        if best is None:
+            groups.append({"root": fid, "last": idx[-1], "end_pos": end})
+            relabel[fid] = fid
+        else:
+            best["last"], best["end_pos"] = idx[-1], end
+            relabel[fid] = best["root"]
+    return [{relabel[fid]: d for fid, d in r.items()} for r in rows]
+
+
 def analyse_faces(video_path: str, max_faces: int = 4) -> list[FaceSeries]:
     """Process every frame at native fps. NaN where a face is absent."""
     import mediapipe as mp
@@ -160,11 +290,10 @@ def analyse_faces(video_path: str, max_faces: int = 4) -> list[FaceSeries]:
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         raise ValueError(f"cannot open video: {video_path}")
-    fps = cap.get(cv2.CAP_PROP_FPS)
-    if not fps or fps <= 0 or math.isnan(fps):
-        fps = 25.0
+    fps = nominal_fps(cap)
     tracker = FaceTracker()
     rows: list[dict[int, dict]] = []  # per frame: face_id -> values
+    times: list[float] = []
     last_ms = -1
     with vision.FaceLandmarker.create_from_options(options) as lm:
         idx = 0
@@ -173,7 +302,10 @@ def analyse_faces(video_path: str, max_faces: int = 4) -> list[FaceSeries]:
             if not ok:
                 break
             h, w = frame.shape[:2]
-            ts = max(round(idx * 1000.0 / fps), last_ms + 1)
+            prev = times[-1] if times else -math.inf
+            times.append(next_frame_time(cap.get(cv2.CAP_PROP_POS_MSEC), idx, prev, fps))
+            # Real timestamps (variable frame rate safe), strictly increasing integer ms.
+            ts = max(round(times[-1] * 1000.0), last_ms + 1)
             last_ms = ts
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             res = lm.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts)
@@ -197,12 +329,22 @@ def analyse_faces(video_path: str, max_faces: int = 4) -> list[FaceSeries]:
             rows.append(row)
             idx += 1
     cap.release()
-    return build_series(rows, fps)
+    t = np.asarray(times, dtype=float)
+    return build_series(rows, effective_fps(t, fps), times=t)
 
 
-def build_series(rows: list[dict[int, dict]], fps: float, min_frames: int = 5) -> list[FaceSeries]:
+def build_series(
+    rows: list[dict[int, dict]], fps: float, min_frames: int = 5,
+    times: np.ndarray | None = None, merge: bool = True,
+) -> list[FaceSeries]:
+    """One FaceSeries per face. `times` are the real frame times (default index / fps).
+    With `merge`, tracks split by a long look-away are joined first (merge_tracks)."""
+    if merge:
+        rows = merge_tracks(rows)
     n = len(rows)
-    t = np.arange(n) / fps
+    t = np.arange(n) / fps if times is None else np.asarray(times, dtype=float)
+    if t.size != n:
+        raise ValueError("times must have one entry per frame")
     ids = sorted({fid for r in rows for fid in r})
     out: list[FaceSeries] = []
     for fid in ids:

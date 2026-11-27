@@ -5,12 +5,15 @@ Output is "moments to check" with the observed movements, never a reading of a f
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from sixthai.types import Event, FaceSeries, Moment, Utterance
+from sixthai.types import BodySeries, Event, FaceSeries, Moment, Utterance
+
+log = logging.getLogger("sixthai.fusion")
 
 PRE_S = 1.0               # SPEC: window starts 1.0 s before the utterance
 POST_S = 2.0              # SPEC: and ends 2.0 s after it
@@ -22,6 +25,8 @@ MIN_VISIBLE = 0.70        # SPEC: face visible in < 70% of window frames limits 
 MIN_BOX_H = 120.0         # SPEC
 MIN_FPS = 20.0            # SPEC
 Z_CAP = 8.0               # one extreme value should not dominate the score
+MIN_SHOULDERS = 0.5       # body counts only if shoulders are seen in >= 50% of window frames
+FACE_QUALITY_PREFIXES = ("no_face_found", "low_fps", "face_visible", "face_small")
 
 LEVELS = ("low", "medium", "high")
 
@@ -76,6 +81,14 @@ class _Cand:
     quality_flags: list[str]
     audio_rule: bool
     merged: list[int] = field(default_factory=list)
+    span: tuple[float, float] | None = None   # all merged windows, used to keep controls clear
+
+    @property
+    def n_words(self) -> int:
+        return len(self.utt.words) if self.utt.words else len(self.utt.text.split())
+
+    def covers(self) -> tuple[float, float]:
+        return self.span or (self.w0, self.w1)
 
 
 def _window(u: Utterance) -> tuple[float, float]:
@@ -101,6 +114,14 @@ def _face_quality(face: FaceSeries | None, w0: float, w1: float) -> list[str]:
     return flags
 
 
+def _shoulder_frac(body: BodySeries, w0: float, w1: float) -> float:
+    t = np.asarray(body.t, dtype=float)
+    m = (t >= w0) & (t < w1)
+    if not m.any():
+        return 0.0
+    return float(np.isfinite(np.asarray(body.torso_size, dtype=float)[m]).mean())
+
+
 def _confidence(n_channels: int, limited: bool, audio_rule: bool) -> str:
     lvl = 2 if n_channels >= 3 else 1 if n_channels == 2 else 0
     if limited:
@@ -116,6 +137,8 @@ def _evaluate(
     events: Sequence[Event],
     face: FaceSeries | None,
     source_has_video: bool,
+    body: BodySeries | None = None,
+    check_body: bool = False,
 ) -> _Cand:
     w0, w1 = _window(u)
     positive = False
@@ -127,6 +150,12 @@ def _evaluate(
     face_found = face is not None
     # Body tracks are keyed by face id, so without a face there is no body to read either.
     usable = {"voice"} | ({"face", "body"} if source_has_video and face_found else set())
+    body_flags: list[str] = []
+    if "body" in usable and check_body:
+        frac = _shoulder_frac(body, w0, w1) if body is not None else 0.0
+        if frac < MIN_SHOULDERS:
+            usable.discard("body")
+            body_flags.append(f"shoulders_visible_{frac * 100:.0f}pct")
     hits: dict[str, list[Event]] = {}
     for ev in events:
         if ev.speaker != u.speaker or not ev.negative_leaning or ev.channel not in usable:
@@ -144,12 +173,13 @@ def _evaluate(
         quality = _face_quality(face, w0, w1)
     else:
         quality = ["audio_only"]
+    quality += body_flags
     audio_rule = (not source_has_video) or not face_found
     return _Cand(u, w0, w1, positive, channels, round(score, 3), cues, quality, audio_rule)
 
 
 def _to_moment(c: _Cand, kind: str) -> Moment:
-    limited = any(q != "audio_only" for q in c.quality_flags)
+    limited = any(q.startswith(FACE_QUALITY_PREFIXES) for q in c.quality_flags)
     conf = _confidence(len(c.channels), limited, c.audio_rule) if kind == "flagged" else "low"
     flags = list(c.quality_flags)
     if c.merged:
@@ -165,8 +195,10 @@ def _to_moment(c: _Cand, kind: str) -> Moment:
 def _merge(flagged: list[_Cand]) -> list[_Cand]:
     """Merge flagged candidates whose windows are closer than MERGE_GAP_S.
 
-    The merged moment keeps the strongest utterance's index, quote and quality, spans all of
-    them, and takes the union of channels and cues.
+    A merged moment stands for ONE utterance, the best scoring one: its window, quote,
+    channels, score, cues and quality, so the confidence is that of a single utterance and not
+    of the union. The other indices are kept in quality_flags ("merged_utts_...") and in
+    `span`, so controls stay clear of every merged window.
     """
     flagged = sorted(flagged, key=lambda c: c.w0)
     groups: list[list[_Cand]] = []
@@ -177,19 +209,37 @@ def _merge(flagged: list[_Cand]) -> list[_Cand]:
             groups.append([c])
     out: list[_Cand] = []
     for g in groups:
-        best = max(g, key=lambda c: (len(c.channels), c.score))
+        best = max(g, key=lambda c: (c.score, len(c.channels), -c.w0))
         if len(g) == 1:
             out.append(best)
             continue
-        cues: list[str] = []
-        for c in g:
-            cues += [q for q in c.cues if q not in cues]
         out.append(_Cand(
-            best.utt, min(c.w0 for c in g), max(c.w1 for c in g), True,
-            sorted({ch for c in g for ch in c.channels}), max(c.score for c in g), cues,
-            best.quality_flags, best.audio_rule,
+            best.utt, best.w0, best.w1, True, list(best.channels), best.score,
+            list(best.cues), list(best.quality_flags), best.audio_rule,
             merged=[c.utt.index for c in g],
+            span=(min(c.w0 for c in g), max(c.w1 for c in g)),
         ))
+    return out
+
+
+def _pick_controls(flagged: list[_Cand], pool: list[_Cand], seed: int) -> list[_Cand]:
+    """Nearest neighbour on word count, without replacement, same speaker preferred.
+
+    `pool` holds only eligible candidates (agreeing words, not flagged, clear of every flagged
+    window). Flagged moments are matched in a seeded random order and ties are broken at
+    random, so a fixed seed gives a fixed draw. If the pool runs out, fewer controls come back.
+    """
+    rng = np.random.default_rng(seed)
+    left = list(pool)
+    out: list[_Cand] = []
+    for k in rng.permutation(len(flagged)).tolist():
+        if not left:
+            break
+        f = flagged[k]
+        noise = rng.random(len(left))
+        best = min(range(len(left)), key=lambda i: (
+            left[i].utt.speaker != f.utt.speaker, abs(left[i].n_words - f.n_words), noise[i]))
+        out.append(left.pop(best))
     return out
 
 
@@ -203,19 +253,43 @@ def find_moments(
     *,
     counterpart: set[str],
     speaker_face_map: Mapping[str, int] | None = None,
+    bodies: Sequence[BodySeries] | None = None,
 ) -> list[Moment]:
     """Flagged moments plus the same number of random controls, sorted by start time.
 
     `counterpart` names the speaker(s) being read (the outside party). `speaker_face_map` says
-    which face belongs to which speaker; without it, a call with exactly one face assumes that
-    face is the counterpart, and any other call treats the counterpart as having no face.
-    A counterpart with no face found in a video call falls back to the audio-only rule.
+    which face belongs to which speaker. A speaker absent from it is UNMAPPED and has no face.
+    Without a map, faces that carry jaw data are mapped here (sixthai.mapping); only when no
+    face carries jaw data does a call with exactly one face assume it is the counterpart.
+    A counterpart with no face in a video call falls back to the audio-only rule.
+
+    `bodies`, when given, adds a quality gate: the body channel counts in a window only if the
+    counterpart's shoulders are seen in at least half its frames.
+
+    Controls come only from counterpart utterances that are not flagged, whose words are
+    agreeing (the same test flagged moments pass), and whose window is clear of every flagged
+    window, matched on word count. If there are fewer than flagged moments, fewer are returned
+    and a warning is logged; the caller counts flagged and control moments.
+
+    Raises ValueError if a counterpart label has no utterances (a wrong label, usually).
     """
     evs = list(events)
+    spoken = {u.speaker for u in utterances}
+    missing = sorted(set(counterpart) - spoken)
+    if missing:
+        raise ValueError(
+            f"counterpart label(s) {', '.join(missing)} have no utterances; speakers found: "
+            f"{', '.join(sorted(spoken)) or 'none'}")
     by_id = {f.face_id: f for f in faces}
+    body_by_id = {b.face_id: b for b in bodies} if bodies is not None else {}
     if speaker_face_map is None:
         speaker_face_map = {}
-        if len(faces) == 1 and len(counterpart) == 1:
+        if any("jaw_open" in f.au for f in faces):
+            from sixthai.mapping import map_speakers_to_faces
+
+            speaker_face_map = {k: v[0] for k, v in
+                                map_speakers_to_faces(list(faces), list(utterances)).items()}
+        elif len(faces) == 1 and len(counterpart) == 1:
             speaker_face_map = {next(iter(counterpart)): faces[0].face_id}
 
     cands: list[_Cand] = []
@@ -224,7 +298,9 @@ def find_moments(
             continue
         fid = speaker_face_map.get(u.speaker)
         face = by_id.get(fid) if fid is not None else None
-        cands.append(_evaluate(u, sentiments.get(u.index), evs, face, source_has_video))
+        body = body_by_id.get(fid) if fid is not None else None
+        cands.append(_evaluate(u, sentiments.get(u.index), evs, face, source_has_video,
+                               body, check_body=bodies is not None))
 
     def is_mismatch(c: _Cand) -> bool:
         need = MIN_CHANNELS_AUDIO if c.audio_rule else MIN_CHANNELS_VIDEO
@@ -233,22 +309,12 @@ def find_moments(
     flagged = _merge([c for c in cands if is_mismatch(c)])
     flagged_idx = {i for c in flagged for i in (c.merged or [c.utt.index])}
 
-    # Controls: counterpart utterances that were not flagged, preferring ones whose window does
-    # not touch a flagged moment, so a rater never sees the same seconds twice.
-    pool = [c for c in cands if c.utt.index not in flagged_idx]
-    clear = [c for c in pool if not any(c.w0 < f.w1 and c.w1 > f.w0 for f in flagged)]
-    rng = np.random.default_rng(seed)
-    n = len(flagged)
-    controls: list[_Cand] = []
-    if n and len(clear) >= n:
-        picks = rng.choice(len(clear), size=n, replace=False)
-        controls = [clear[i] for i in sorted(picks)]
-    elif n:
-        # Not enough clean candidates: take every clean one, fill the rest from the pool.
-        rest = [c for c in pool if c not in clear]
-        m = min(n - len(clear), len(rest))
-        extra = rng.choice(len(rest), size=m, replace=False) if m else np.zeros(0, int)
-        controls = clear + [rest[i] for i in sorted(extra)]
+    pool = [c for c in cands if c.positive and c.utt.index not in flagged_idx
+            and not any(c.w0 < f.covers()[1] and c.w1 > f.covers()[0] for f in flagged)]
+    controls = _pick_controls(flagged, pool, seed) if flagged else []
+    if len(controls) < len(flagged):
+        log.warning("only %d control moments for %d flagged: too few agreeing counterpart "
+                    "utterances outside the flagged windows", len(controls), len(flagged))
     moments = [_to_moment(c, "flagged") for c in flagged] + [
         _to_moment(c, "control") for c in controls
     ]

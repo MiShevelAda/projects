@@ -13,3 +13,12 @@ __pycache__/
 .venv/
 *.task
 models/
+*.avi
+*.m4v
+*.flac
+*.ogg
+*.aac
+*.pkl
+ratings*.csv
+key.json
+sealed/

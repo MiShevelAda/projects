@@ -5,6 +5,18 @@ are positive or agreeing but at least two of face / voice / body lean negative. 
 check", never emotions, never "lying". The spike answers one question: are flagged moments rated
 useful more often than randomly chosen control moments from the same call (blind rating)?
 Pass bar, set before building: flagged rated useful >= 60%, control <= 30%, over >= 10 calls.
+The bar is assessable only with >= 10 calls and >= 30 rated moments per arm (otherwise "not
+assessable"), and must hold with "unsure" counted as not useful AND with "unsure" excluded.
+Report Wilson 95% intervals and a Fisher exact p value (flagged vs control).
+
+## Consent and legal rule
+- Only use calls where every participant has consented to recording AND to AI analysis of their face, voice and words.
+- The counterpart's words go to the Anthropic API as text. Nothing else does.
+- Keep recordings out of the public repo. Delete `fixtures/private/` and `out/` after the test.
+
+## Limits
+- Movements are not feelings. Results are for attention only, never a conclusion about a person.
+- Blinding: the console prints no moments, timestamps, quotes or counts. Key, moments and debrief live in `out/<name>/sealed/` and the debrief (`point_to_check`) is shown only by `python -m sixthai.run reveal` with an existing ratings CSV.
 
 ## Rules
 - Measure movements, not emotions. No words like angry, afraid, lying, nervous in any output.

@@ -53,3 +53,38 @@ def test_smoke_real_video():
     bodies = analyse_body(str(SAMPLE), faces)
     assert len(bodies) == len(faces)
     assert len(bodies[0].t) == len(faces[0].t)
+
+
+def test_variable_frame_rate_clip_runs_on_real_timestamps(tmp_path):
+    """Pose runs on the face pass's real frame times. 20 ms and 100 ms frames in one clip must
+    give MediaPipe strictly increasing timestamps and a series on the same time axis."""
+    import shutil
+    import subprocess
+
+    import cv2
+
+    from sixthai.body import MODEL_PATH, analyse_body
+    from sixthai.face import read_frame_times
+    from sixthai.types import AU_KEYS, FaceSeries
+
+    if shutil.which("ffmpeg") is None or not MODEL_PATH.exists():
+        pytest.skip("ffmpeg or pose model absent")
+    cfr = tmp_path / "cfr.avi"
+    w = cv2.VideoWriter(str(cfr), cv2.VideoWriter_fourcc(*"MJPG"), 25, (64, 64))
+    for i in range(30):
+        w.write(np.full((64, 64, 3), i * 8, np.uint8))
+    w.release()
+    expr = "if(lt(N,10),N*0.04,if(lt(N,20),0.4+(N-10)*0.1,1.4+(N-20)*0.02))/TB"
+    vfr = tmp_path / "vfr.mkv"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(cfr), "-vf",
+                    f"settb=1/1000,setpts='{expr}'", "-fps_mode", "passthrough",
+                    "-enc_time_base", "1/1000", "-c:v", "libx264", "-bf", "0",
+                    "-pix_fmt", "yuv420p", str(vfr)], check=True)
+    t, fps = read_frame_times(str(vfr))
+    n = len(t)
+    nan = np.full(n, np.nan)
+    au = {k: nan.copy() for k in [*AU_KEYS, "box_cx", "box_cy"]}
+    face = FaceSeries(0, t, fps, au, nan.copy(), np.zeros(n), nan.copy(), nan.copy(), nan.copy())
+    (body,) = analyse_body(str(vfr), [face])
+    assert np.array_equal(body.t, t) and body.t[-1] == pytest.approx(1.58, abs=0.003)
+    assert np.isnan(body.torso_size).all()        # blank frames: nothing guessed

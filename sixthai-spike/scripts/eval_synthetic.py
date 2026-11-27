@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import logging
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -177,11 +178,13 @@ def main() -> int:
             "with cheek raise, nothing else). Detectors run on the noisy series; fusion sees "
             "only their events."), "",
             ("| input | mismatches flagged | confidence of those | consistent positives "
-            "flagged | other utterances flagged | controls = flagged |"),
+            "flagged | other utterances flagged | controls drawn / flagged |"),
             "|---|---|---|---|---|---|"]
+    logging.getLogger("sixthai.fusion").setLevel(logging.ERROR)  # shortfall is counted below
     for audio in (False, True):
         mh = mt = ch = ct = other = 0
         confs: dict[str, int] = defaultdict(int)
+        n_fl = n_ctl = 0
         ctl_ok = True
         for s in range(S):
             sc = make_fusion_scenario(seed=40_000 + s)
@@ -193,7 +196,11 @@ def main() -> int:
                               not audio, seed=s, counterpart={"S2"},
                               speaker_face_map=sc.speaker_face_map)
             fl = [m for m in ms if m.kind == "flagged"]
-            ctl_ok &= len(fl) == len([m for m in ms if m.kind == "control"])
+            ctl = [m for m in ms if m.kind == "control"]
+            n_fl, n_ctl = n_fl + len(fl), n_ctl + len(ctl)
+            pos = {i for i, v in sc.sentiments.items() if v["is_agreement_phrase"]
+                   or v["text_sentiment"] >= 0.3}
+            ctl_ok &= all(m.utt_index in pos for m in ctl) and len(ctl) <= len(fl)
             got = {m.utt_index: m for m in fl}
             for i in sc.mismatch:
                 mt += 1
@@ -206,9 +213,12 @@ def main() -> int:
         label = "audio only" if audio else "video"
         conf_s = ", ".join(f"{k} {v}" for k, v in sorted(confs.items()))
         out.append(f"| {label} | {mh}/{mt} ({pct(mh, mt)}) | {conf_s} | {ch}/{ct} "
-                   f"({pct(ch, ct)}) | {other} | {'yes' if ctl_ok else 'NO'} |")
+                   f"({pct(ch, ct)}) | {other} | {n_ctl}/{n_fl}"
+                   f"{'' if ctl_ok else ' (NON-AGREEING CONTROL)'} |")
         if mh / mt < RECALL_MIN:
             fail.append(f"fusion {label} mismatch recall {mh / mt:.3f}")
+        if not ctl_ok:
+            fail.append(f"fusion {label} drew a control from non-agreeing words")
         if not audio and ch / ct > FP_MAX:
             fail.append(f"fusion video consistent flagged {ch / ct:.3f}")
 

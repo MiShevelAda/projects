@@ -247,3 +247,53 @@ def test_voice_rate_ignored_on_short_utterance():
 
 def test_voice_empty_inputs():
     assert detect_voice_events([], []) == []
+
+
+# ---------------------------------------------------------------- voice spread floors (review)
+def _flat_call(n_per_spk, s2_pitch, s2_lat=None):
+    """Two speakers alternating. S2's pitch (and latency) values are given per utterance."""
+    from sixthai.types import Utterance, VoiceFeat, Word
+
+    utts, voice = [], []
+    t = 0.0
+    for i in range(2 * n_per_spk):
+        spk = "S1" if i % 2 == 0 else "S2"
+        k = i // 2
+        words = [Word("ok", t + 0.3 * j, t + 0.3 * j + 0.2) for j in range(6)]
+        utts.append(Utterance(i, spk, t, t + 2.0, "ok " * 6, words))
+        pitch = s2_pitch[k] if spk == "S2" else 120.0 + (k % 3)
+        lat = (s2_lat[k] if s2_lat is not None else 0.4) if spk == "S2" else 0.4 + 0.05 * (k % 3)
+        voice.append(VoiceFeat(i, pitch, 10.0, 65.0, 3.0, lat if i > 0 else None, 0))
+        t += 2.5
+    return utts, voice
+
+
+def test_voice_pitch_tiny_wobble_on_flat_speaker_is_not_an_event():
+    for flat in ([200.0] * 7 + [200.4], [200.0] * 11 + [200.4]):
+        utts, voice = _flat_call(len(flat), flat)
+        assert not [e for e in detect_voice_events(voice, utts) if e.kind.startswith("pitch")
+                    and e.speaker == "S2"]
+
+
+def test_voice_near_zero_latency_spread_does_not_explode():
+    lat = [0.0] * 11 + [0.3]
+    utts, voice = _flat_call(12, [200.0 + (k % 3) for k in range(12)], lat)
+    lat_ev = [e for e in detect_voice_events(voice, utts) if e.kind == "latency_up"]
+    assert all(abs(e.peak_z) < 20 for e in lat_ev), [e.peak_z for e in lat_ev]
+
+
+def test_voice_needs_ten_utterances_per_speaker():
+    from sixthai.baseline import MIN_BASELINE_N_UTT
+
+    assert MIN_BASELINE_N_UTT == 10
+    utts, voice = _flat_call(8, [200.0 + 4 * (k % 3) for k in range(7)] + [120.0])
+    assert not [e for e in detect_voice_events(voice, utts) if e.kind.startswith("pitch")]
+
+
+def test_body_events_need_visible_shoulders():
+    inj = [BodyInjection("nod_bout", 60, 3, 10, 4), BodyInjection("freeze", 90, 2.5)]
+    bs, truth = make_body_series(150, 25, inj, seed=8)
+    assert match_recall(truth, detect_body_events([bs], MAP))[0] == 2
+    bs.torso_size[(bs.t > 55) & (bs.t < 100)] = np.nan      # head-and-shoulders crop
+    ev = detect_body_events([bs], MAP)
+    assert not [e for e in ev if 55 < e.start < 100], ev

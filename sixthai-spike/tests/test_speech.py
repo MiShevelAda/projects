@@ -91,3 +91,22 @@ def test_transcribe_smoke(tmp_path) -> None:
         pytest.skip(f"whisper model unavailable: {exc!r}"[:200])
     assert isinstance(out, list)
     assert all(isinstance(u, Utterance) for u in out)
+
+
+def test_transcribe_real_speech() -> None:
+    from pathlib import Path
+
+    wav = Path(__file__).resolve().parent.parent / "fixtures" / "private" / "dialogue.wav"
+    if not wav.exists():
+        pytest.skip("fixtures/private/dialogue.wav missing")
+    try:
+        utts = transcribe(str(wav), "tiny.en", "en")
+    except Exception as exc:  # noqa: BLE001  model download or load failure
+        pytest.skip(f"whisper model unavailable: {exc!r}"[:200])
+    words = [w for u in utts for w in u.words]
+    norm = [(w.w.lower().strip(".,?!"), w) for w in words]
+    # Spoken turns start at about 0.0, 2.85, 5.22 and 7.96 s in the fixture (1 s gaps).
+    for token, t0 in (("price", 0.9), ("interesting", 3.9), ("month", 6.5), ("contract", 8.8)):
+        hits = [w for tok, w in norm if tok == token]
+        assert hits, f"{token!r} not transcribed: {[t for t, _ in norm]}"
+        assert abs(hits[0].start - t0) < 0.8, (token, hits[0].start)

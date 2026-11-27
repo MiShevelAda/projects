@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from fractions import Fraction
 
@@ -21,9 +22,19 @@ def _duration(path: str) -> float:
 
 
 def extract_audio(src: str, dst_wav: str) -> float:
-    """Extract 16 kHz mono 16-bit wav from any media file. Returns duration in seconds."""
-    _run(["ffmpeg", "-y", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000",
-          "-c:a", "pcm_s16le", dst_wav])
+    """Extract 16 kHz mono 16-bit wav from any media file. Returns duration in seconds.
+
+    Written to a temporary file first and renamed, so an interrupted run never leaves a
+    half-written wav that a later run would trust.
+    """
+    tmp = dst_wav + ".tmp"
+    try:
+        _run(["ffmpeg", "-y", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000",
+              "-c:a", "pcm_s16le", "-f", "wav", tmp])
+        os.replace(tmp, dst_wav)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
     return _duration(dst_wav)
 
 
