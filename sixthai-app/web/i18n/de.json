@@ -1,0 +1,372 @@
+{
+  "meta": {
+    "title": "SixthAI Beta",
+    "description": "Finde die Stellen in einem Gespräch, an denen Worte und nonverbale Signale in verschiedene Richtungen zeigen. Signale, keine Urteile."
+  },
+  "common": {
+    "loading": "Lädt",
+    "retry": "Nochmal versuchen",
+    "cancel": "Abbrechen",
+    "save": "Speichern",
+    "saved": "Gespeichert",
+    "delete": "Löschen",
+    "copy": "Kopieren",
+    "copied": "Kopiert",
+    "back": "Zurück",
+    "skipToContent": "Zum Inhalt springen",
+    "error": "Etwas ist schiefgelaufen. Bitte versuche es noch einmal.",
+    "network": "Keine Verbindung zum Server. Prüfe dein Netz und versuche es noch einmal.",
+    "required": "Pflichtfeld",
+    "optional": "Optional",
+    "language": "Sprache",
+    "switchLanguage": "Sprache wechseln",
+    "yes": "Ja",
+    "no": "Nein",
+    "unsure": "Unsicher",
+    "min": "Min.",
+    "of": "von"
+  },
+  "nav": {
+    "calls": "Gespräche",
+    "upload": "Hochladen",
+    "settings": "Einstellungen",
+    "admin": "Admin",
+    "logout": "Abmelden",
+    "login": "Anmelden",
+    "signup": "Registrieren",
+    "main": "Hauptnavigation",
+    "howItWorks": "So funktioniert es",
+    "privacy": "Datenschutz",
+    "terms": "Bedingungen"
+  },
+  "footer": {
+    "tagline": "Signale, keine Urteile.",
+    "beta": "Geschlossene Beta"
+  },
+  "auth": {
+    "loginTitle": "Anmelden",
+    "loginSubtitle": "Schön, dass du wieder da bist.",
+    "signupTitle": "Konto erstellen",
+    "signupSubtitle": "Die Beta läuft nur auf Einladung. Gib den Code ein, den du bekommen hast.",
+    "email": "E-Mail",
+    "password": "Passwort",
+    "passwordHint": "Mindestens 10 Zeichen.",
+    "inviteCode": "Einladungscode",
+    "loginButton": "Anmelden",
+    "signupButton": "Konto erstellen",
+    "noAccount": "Noch kein Konto?",
+    "haveAccount": "Schon ein Konto?",
+    "errors": {
+      "invite_invalid": "Dieser Einladungscode ist ungültig oder aufgebraucht.",
+      "invalid_credentials": "E-Mail oder Passwort stimmt nicht.",
+      "too_many": "Zu viele Versuche. Warte ein paar Minuten und versuche es dann noch einmal.",
+      "short_password": "Das Passwort braucht mindestens 10 Zeichen.",
+      "email_taken": "Zu dieser E-Mail gibt es schon ein Konto.",
+      "generic": "Das hat nicht geklappt. Prüfe deine Angaben und versuche es noch einmal."
+    }
+  },
+  "calls": {
+    "title": "Deine Gespräche",
+    "newCall": "Gespräch hochladen",
+    "emptyTitle": "Noch keine Gespräche",
+    "emptyBody": "Lade die Aufnahme eines Gesprächs mit einer externen Partei hoch. Du bekommst eine kurze Liste mit Stellen, die einen Blick wert sind.",
+    "emptyCta": "Erstes Gespräch hochladen",
+    "momentsCount": "{n} Momente",
+    "momentsOne": "1 Moment",
+    "noMoments": "Noch keine Momente",
+    "status": {
+      "created": "Angelegt",
+      "uploading": "Wird hochgeladen",
+      "queued": "Wartet",
+      "processing": "Wird analysiert",
+      "awaiting_counterpart": "Braucht deine Auswahl",
+      "done": "Fertig",
+      "failed": "Fehlgeschlagen"
+    },
+    "loadError": "Wir konnten deine Gespräche nicht laden."
+  },
+  "upload": {
+    "title": "Gespräch hochladen",
+    "subtitle": "Video oder Audio, bis 2 GB. mp4, mov, webm, mkv, m4a, mp3 oder wav.",
+    "dropTitle": "Aufnahme hierher ziehen",
+    "dropOr": "oder",
+    "choose": "Datei wählen",
+    "replace": "Andere Datei wählen",
+    "badType": "Dieser Dateityp wird nicht unterstützt. Nimm mp4, mov, webm, mkv, m4a, mp3 oder wav.",
+    "titleLabel": "Titel des Gesprächs",
+    "titlePlaceholder": "Zum Beispiel: Lieferantengespräch, März",
+    "languageLabel": "Sprache im Gespräch",
+    "langAuto": "Automatisch erkennen",
+    "langEn": "Englisch",
+    "langDe": "Deutsch",
+    "consentTitle": "Vor dem Hochladen",
+    "consentInformed": "Alle in diesem Gespräch wussten von der Aufnahme und haben der KI-Analyse von Stimme und Gesichtsbewegung zugestimmt.",
+    "consentExternal": "Das ist ein Gespräch mit einer externen Partei (Kunde, Investor, Partner, Lieferant). Es ist kein Gespräch mit meinen eigenen Mitarbeitenden oder Kolleginnen und Kollegen und kein Bewerbungsgespräch.",
+    "consentTerms": "Ich akzeptiere die Beta-Bedingungen.",
+    "termsLink": "Bedingungen lesen",
+    "button": "Hochladen und analysieren",
+    "buttonHelp": "Hake alle drei Kästchen an und wähle eine Datei, um fortzufahren.",
+    "uploading": "Teil {done} von {total} hochgeladen",
+    "progressLabel": "Fortschritt des Uploads",
+    "starting": "Wird vorbereitet",
+    "finishing": "Analyse wird gestartet",
+    "failed": "Der Upload wurde unterbrochen. Deine Datei ist nicht verloren. Drücke den Knopf, um sie noch einmal zu senden.",
+    "resume": "Noch einmal senden",
+    "errors": {
+      "consent_required": "Vor einem Upload brauchen wir alle drei Bestätigungen.",
+      "daily_limit": "Du hast das Limit von 10 Gesprächen pro Tag erreicht. Versuche es morgen wieder.",
+      "too_many_jobs": "Es laufen schon zwei Analysen. Warte, bis eine fertig ist.",
+      "too_large": "Diese Datei ist größer als das Limit von 2 GB.",
+      "generic": "Der Upload ist fehlgeschlagen. Bitte versuche es noch einmal."
+    }
+  },
+  "call": {
+    "back": "Alle Gespräche",
+    "loadError": "Wir konnten dieses Gespräch nicht laden.",
+    "notFound": "Dieses Gespräch gibt es nicht oder es wurde gelöscht.",
+    "notFinished": "Dieser Upload wurde nicht beendet. Lade die Datei noch einmal hoch, um weiterzumachen.",
+    "uploadAgain": "Noch einmal hochladen",
+    "stepsTitle": "Analyse läuft",
+    "stepsHelp": "Du kannst diese Seite verlassen. Die Analyse läuft weiter.",
+    "eta": "Noch etwa {min} Min.",
+    "etaSoon": "Noch weniger als eine Minute",
+    "steps": {
+      "transcribing": "Transkript schreiben",
+      "labelling_speakers": "Sprecher unterscheiden",
+      "reading_voice": "Stimme auswerten",
+      "reading_face": "Gesichtsbewegung auswerten",
+      "finding_moments": "Momente zum Prüfen finden",
+      "writing_debrief": "Debrief schreiben",
+      "cutting_clips": "Kurze Clips schneiden"
+    },
+    "queued": "Wartet auf einen freien Platz.",
+    "failedTitle": "Die Analyse ist fehlgeschlagen",
+    "failedBody": "Beim Verarbeiten dieses Gesprächs ist etwas schiefgelaufen. Du kannst es löschen und mit derselben Datei neu starten.",
+    "failedDetail": "Details",
+    "counterpartTitle": "Wer ist die externe Partei?",
+    "counterpartBody": "Wir haben diese Sprecher gefunden. Wähle die Person auf der anderen Seite des Gesprächs. Der Debrief schaut auf ihre Worte und Signale.",
+    "speaker": "Sprecher {label}",
+    "utterances": "{n} Redebeiträge",
+    "counterpartConfirm": "Das ist die Gegenseite",
+    "counterpartError": "Wir konnten deine Auswahl nicht speichern. Versuche es noch einmal."
+  },
+  "debrief": {
+    "loadError": "Wir konnten den Debrief nicht laden.",
+    "quality": {
+      "good": "Videoqualität: gut",
+      "limited": "Videoqualität: eingeschränkt",
+      "none": "Kein Video, nur Stimme und Worte"
+    },
+    "qualityNotes": "Hinweise zur Qualität",
+    "evalBanner": "Bewerte jeden Moment. Danach zeigen wir, was die Analyse gesehen hat.",
+    "evalProgress": "{done} von {total} bewertet",
+    "evalProgressLabel": "Fortschritt der Bewertung",
+    "revealedTitle": "Fertig. Das hat die Analyse gesehen.",
+    "revealedBody": "Die Karten zeigen jetzt, woher die Signale kamen. Zufallsmomente sind markiert, damit du vergleichen kannst.",
+    "momentsTitle": "Momente zum Prüfen",
+    "momentsTitleEval": "Momente zum Bewerten",
+    "momentTime": "Zeit {start} bis {end}",
+    "momentN": "Moment {n}",
+    "before": "Davor",
+    "after": "Danach",
+    "clip": "Clip zu diesem Moment",
+    "noClip": "Für diesen Moment gibt es keinen Clip.",
+    "useful": "War dieser Moment einen Blick wert?",
+    "comment": "Kommentar (optional)",
+    "commentPlaceholder": "Was ist dir aufgefallen? Bis zu 500 Zeichen.",
+    "saveComment": "Kommentar speichern",
+    "rated": "Bewertung gespeichert",
+    "rateError": "Wir konnten deine Bewertung nicht speichern. Versuche es noch einmal.",
+    "randomLabel": "Zufälliger Moment zum Vergleich",
+    "channels": {
+      "face": "Gesicht",
+      "voice": "Stimme",
+      "body": "Körper"
+    },
+    "confidence": {
+      "high": "Hoch",
+      "medium": "Mittel",
+      "low": "Niedrig"
+    },
+    "confidenceLabel": "Sicherheit: {level}",
+    "confidenceSegments": "Sicherheit {level}, {n} von 3",
+    "said": "Gesagt wurde",
+    "showed": "Die Signale zeigten",
+    "cues": "Hinweise",
+    "summaryTitle": "Das Wichtigste",
+    "caveatsTitle": "Bitte bedenken",
+    "topicsTitle": "Themen",
+    "topicLabels": {
+      "Positive": "Positiv",
+      "Mixed": "Gemischt",
+      "Negative": "Negativ"
+    },
+    "topicsHelp": "Tonfall der Worte zu jedem Thema. Es geht um die Wortwahl, nicht um Gefühle.",
+    "pointTitle": "Punkt zum Prüfen",
+    "pointAt": "Bei {time}",
+    "nextTitle": "Fragen für das nächste Mal",
+    "timelineTitle": "Zeitverlauf",
+    "timelineHelp": "Jede Linie ist auf ihren eigenen Bereich skaliert. Wähle eine Markierung, um zum Moment zu springen.",
+    "timelineWords": "Stimmung der Worte",
+    "timelineSignal": "Nonverbales Signal",
+    "timelineMarker": "Moment bei {time}",
+    "timelineAlt": "Zeitverlauf von Wortstimmung und nonverbalem Signal mit {n} Markierungen.",
+    "transcriptTitle": "Transkript",
+    "searchLabel": "Im Transkript suchen",
+    "searchPlaceholder": "Wörter suchen",
+    "searchCount": "{n} Treffer",
+    "searchNone": "Keine Treffer",
+    "counterpartTag": "Gegenseite",
+    "momentTag": "Moment",
+    "goToMoment": "Zu diesem Moment springen",
+    "usefulnessTitle": "Wie nützlich war dieser Debrief?",
+    "usefulnessScale": "1 heißt nicht nützlich, 5 heißt sehr nützlich.",
+    "usefulnessThanks": "Danke. Das hilft uns, die Beta zu verbessern.",
+    "usefulnessScore": "{n} von 5",
+    "export": "Als JSON herunterladen",
+    "footer": "Signale, keine Urteile",
+    "footerLink": "So funktioniert es",
+    "deleteButton": "Dieses Gespräch löschen",
+    "deleteTitle": "Dieses Gespräch löschen?",
+    "deleteBody": "Aufnahme, Clips, Transkript und Debrief werden sofort entfernt. Das lässt sich nicht rückgängig machen.",
+    "deleteConfirm": "Endgültig löschen",
+    "deleting": "Wird gelöscht",
+    "noMoments": "In diesem Gespräch wurden keine Momente zum Prüfen gefunden."
+  },
+  "settings": {
+    "title": "Einstellungen",
+    "account": "Konto",
+    "languageTitle": "Sprache",
+    "languageHelp": "Gilt in der ganzen App. Wird in deinem Konto gespeichert.",
+    "retentionTitle": "Wie lange wir Clips behalten",
+    "retentionHelp": "Clips und Debriefs werden nach dieser Zahl von Tagen gelöscht. Die Rohaufnahme wird direkt nach der Verarbeitung gelöscht.",
+    "days": "{n} Tage",
+    "dangerTitle": "Alle meine Daten löschen",
+    "dangerBody": "Entfernt jedes Gespräch, jede Aufnahme, jeden Clip, jedes Transkript und jeden Debrief, die zu deinem Konto gehören.",
+    "dangerButton": "Alle meine Gespräche löschen",
+    "dangerConfirmTitle": "Alle Gespräche löschen?",
+    "dangerConfirm": "Alles löschen",
+    "dangerDone": "Alle deine Gespräche wurden gelöscht.",
+    "loadError": "Wir konnten deine Einstellungen nicht laden.",
+    "saveError": "Wir konnten deine Einstellungen nicht speichern."
+  },
+  "admin": {
+    "title": "Admin",
+    "forbidden": "Diese Seite ist nur für Administratoren.",
+    "statsTitle": "Zahlen der Beta",
+    "users": "Nutzer",
+    "calls": "Gespräche",
+    "failed": "Fehlgeschlagene Gespräche",
+    "avgProc": "Verarbeitungssekunden pro Medienminute",
+    "rated": "Bewertete Momente",
+    "nFlagged": "Bewertete markierte Momente",
+    "nRandom": "Bewertete Zufallsmomente",
+    "usefulFlagged": "Nützlich-Quote, markiert",
+    "usefulRandom": "Nützlich-Quote, zufällig",
+    "byConfidence": "Nützlich-Quote nach Sicherheit",
+    "byChannel": "Nützlich-Quote nach Kanal",
+    "barMet": "Schwelle erreicht",
+    "barUnknown": "Noch zu wenige Bewertungen",
+    "barYes": "Ja",
+    "barNo": "Nein",
+    "invitesTitle": "Einladungen",
+    "maxUses": "Maximale Nutzungen",
+    "expiresDays": "Läuft ab in Tagen",
+    "createInvite": "Einladung erstellen",
+    "newCode": "Neuer Code",
+    "noInvites": "Noch keine Einladungen.",
+    "failedTitle": "Fehlgeschlagene Jobs",
+    "noFailed": "Keine fehlgeschlagenen Jobs.",
+    "csv": "Feedback als CSV herunterladen",
+    "loadError": "Wir konnten diese Daten nicht laden."
+  },
+  "how": {
+    "title": "So funktioniert es",
+    "lead": "SixthAI findet Stellen in einem Gespräch, an denen das Gesagte und das, was Stimme, Gesicht und Körper tun, in verschiedene Richtungen zeigen. Es zeigt dir, wo du hinschauen solltest. Was es bedeutet, entscheidest du.",
+    "verdictTitle": "Signale, keine Urteile",
+    "verdictBody": "Jeder Moment ist ein Anlass, etwas zu prüfen, nie ein Schluss über eine Person. Das ist keine Lügenerkennung, und niemand bekommt ein Etikett.",
+    "researchTitle": "Was die Forschung sagt",
+    "research": [
+      "Menschen erkennen Lügen in etwa 54 % der Fälle, kaum besser als der Zufall (Bond und DePaulo 2006).",
+      "Gesichtsbewegungen allein zeigen Gefühle nicht verlässlich (Barrett et al. 2019)."
+    ],
+    "stepsTitle": "Was mit deiner Aufnahme passiert",
+    "steps": [
+      "Du lädst die Aufnahme eines Gesprächs mit einer externen Partei hoch und bestätigst, dass alle der Analyse zugestimmt haben.",
+      "Wir schreiben ein Transkript und werten Stimme, Gesichtsbewegung und Körperbewegung aus.",
+      "Wir suchen Stellen, an denen Worte und Signale auseinanderlaufen, und schneiden für jede einen kurzen Clip.",
+      "Du prüfst jede Stelle mit dem, was du über das Gespräch weißt."
+    ],
+    "limitsTitle": "Grenzen der Qualität",
+    "limits": [
+      "Schlechter Ton, wenig Licht, kleine Gesichter und weggedrehte Köpfe schwächen die Signale.",
+      "Bei reinen Audiogesprächen gibt es nur Stimme und Worte. Es gibt keine Clips.",
+      "Kultur und Persönlichkeit verändern, wie Menschen sprechen und sich bewegen. Behandle jeden Moment als Frage."
+    ],
+    "randomTitle": "Warum Zufallsmomente dazugemischt werden",
+    "randomBody": "In der Beta mischen wir gleich viele zufällige, unmarkierte Momente unter die markierten. Du bewertest zuerst alle. Erst danach zeigen wir, welche markiert waren. So sehen wir, ob markierte Momente wirklich nützlicher sind als der Zufall. Und du bewertest einen Moment nicht höher, nur weil die App ihn markiert hat.",
+    "legalNote": "[LEGAL REVIEW NEEDED] Die Formulierungen auf dieser Seite können sich nach der rechtlichen Prüfung ändern."
+  },
+  "privacy": {
+    "title": "Datenschutz",
+    "legal": "[LEGAL REVIEW NEEDED] Dies ist Platzhaltertext. Er ist keine Rechtsberatung und wurde nicht geprüft.",
+    "sections": [
+      {
+        "h": "Was wir erfassen",
+        "p": [
+          "Die E-Mail deines Kontos, die Aufnahmen, die du hochlädst, und das Transkript, die Signale und den Debrief, die wir daraus erstellen.",
+          "Deine Bewertungen und Kommentare zu Momenten und zu Debriefs."
+        ]
+      },
+      {
+        "h": "Wie lange wir Daten behalten",
+        "p": [
+          "Die Rohaufnahme und der Audioauszug werden direkt nach der Verarbeitung gelöscht.",
+          "Clips, Transkript und Debrief bleiben so viele Tage, wie du in den Einstellungen wählst (7, 30 oder 90), und werden dann gelöscht.",
+          "Du kannst jederzeit ein Gespräch oder alle Gespräche löschen. Das Löschen wirkt sofort."
+        ]
+      },
+      {
+        "h": "Wer es sehen kann",
+        "p": [
+          "Nur du siehst deine Gespräche. Administratoren sehen nur zusammengefasste Zahlen. Sie können deine Transkripte, Zitate und Clips nicht lesen.",
+          "[LEGAL REVIEW NEEDED] Liste der Auftragsverarbeiter und Übermittlungen folgt."
+        ]
+      },
+      {
+        "h": "Andere Personen in deinen Gesprächen",
+        "p": [
+          "Vor dem Hochladen bestätigst du, dass alle im Gespräch von der Aufnahme wussten und der KI-Analyse von Stimme und Gesichtsbewegung zugestimmt haben.",
+          "[LEGAL REVIEW NEEDED] Rechtsgrundlage, Betroffenenrechte und Kontaktdaten folgen."
+        ]
+      }
+    ]
+  },
+  "terms": {
+    "title": "Beta-Bedingungen",
+    "legal": "[LEGAL REVIEW NEEDED] Dies ist Platzhaltertext. Er ist keine Rechtsberatung und wurde nicht geprüft.",
+    "sections": [
+      {
+        "h": "Was das ist",
+        "p": [
+          "Eine geschlossene Beta eines Analysewerkzeugs. Sie kann sich ändern, ausfallen oder ohne Ankündigung abgeschaltet werden.",
+          "Signale, keine Urteile. Das Ergebnis ist keine Lügenerkennung und darf nicht als Beweis für irgendetwas über eine Person dienen."
+        ]
+      },
+      {
+        "h": "Was du hochladen darfst",
+        "p": [
+          "Aufnahmen von Gesprächen mit einer externen Partei wie Kunde, Investor, Partner oder Lieferant, bei denen alle von der Aufnahme wussten und der KI-Analyse von Stimme und Gesichtsbewegung zugestimmt haben.",
+          "Lade keine Gespräche mit eigenen Mitarbeitenden oder Kolleginnen und Kollegen hoch. Lade keine Bewerbungsgespräche hoch."
+        ]
+      },
+      {
+        "h": "Entscheidungen",
+        "p": [
+          "Nutze einen Debrief nicht als alleinige Grundlage für eine Entscheidung, die jemanden betrifft, etwa Einstellung, Kündigung oder Kredit.",
+          "[LEGAL REVIEW NEEDED] Haftung, Gewährleistung und anwendbares Recht folgen."
+        ]
+      }
+    ]
+  }
+}

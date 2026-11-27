@@ -1,0 +1,372 @@
+{
+  "meta": {
+    "title": "SixthAI beta",
+    "description": "Find the moments in a call where the words and the nonverbal signals point in different directions. Signals, not verdicts."
+  },
+  "common": {
+    "loading": "Loading",
+    "retry": "Try again",
+    "cancel": "Cancel",
+    "save": "Save",
+    "saved": "Saved",
+    "delete": "Delete",
+    "copy": "Copy",
+    "copied": "Copied",
+    "back": "Back",
+    "skipToContent": "Skip to content",
+    "error": "Something went wrong. Please try again.",
+    "network": "No connection to the server. Check your network and try again.",
+    "required": "Required",
+    "optional": "Optional",
+    "language": "Language",
+    "switchLanguage": "Switch language",
+    "yes": "Yes",
+    "no": "No",
+    "unsure": "Unsure",
+    "min": "min",
+    "of": "of"
+  },
+  "nav": {
+    "calls": "Calls",
+    "upload": "Upload",
+    "settings": "Settings",
+    "admin": "Admin",
+    "logout": "Log out",
+    "login": "Log in",
+    "signup": "Sign up",
+    "main": "Main navigation",
+    "howItWorks": "How it works",
+    "privacy": "Privacy",
+    "terms": "Terms"
+  },
+  "footer": {
+    "tagline": "Signals, not verdicts.",
+    "beta": "Private beta"
+  },
+  "auth": {
+    "loginTitle": "Log in",
+    "loginSubtitle": "Welcome back.",
+    "signupTitle": "Create your account",
+    "signupSubtitle": "The beta is by invitation. Enter the code you were given.",
+    "email": "Email",
+    "password": "Password",
+    "passwordHint": "At least 10 characters.",
+    "inviteCode": "Invite code",
+    "loginButton": "Log in",
+    "signupButton": "Create account",
+    "noAccount": "No account yet?",
+    "haveAccount": "Already have an account?",
+    "errors": {
+      "invite_invalid": "This invite code is not valid or has been used up.",
+      "invalid_credentials": "Email or password is wrong.",
+      "too_many": "Too many attempts. Wait a few minutes and try again.",
+      "short_password": "The password needs at least 10 characters.",
+      "email_taken": "This email already has an account.",
+      "generic": "We could not do that. Check your details and try again."
+    }
+  },
+  "calls": {
+    "title": "Your calls",
+    "newCall": "Upload a call",
+    "emptyTitle": "No calls yet",
+    "emptyBody": "Upload a recording of a call with an outside party. You get a short list of moments worth checking.",
+    "emptyCta": "Upload your first call",
+    "momentsCount": "{n} moments",
+    "momentsOne": "1 moment",
+    "noMoments": "No moments yet",
+    "status": {
+      "created": "Created",
+      "uploading": "Uploading",
+      "queued": "Waiting",
+      "processing": "Analysing",
+      "awaiting_counterpart": "Needs your input",
+      "done": "Ready",
+      "failed": "Failed"
+    },
+    "loadError": "We could not load your calls."
+  },
+  "upload": {
+    "title": "Upload a call",
+    "subtitle": "Video or audio, up to 2 GB. mp4, mov, webm, mkv, m4a, mp3 or wav.",
+    "dropTitle": "Drop a recording here",
+    "dropOr": "or",
+    "choose": "Choose a file",
+    "replace": "Choose a different file",
+    "badType": "This file type is not supported. Use mp4, mov, webm, mkv, m4a, mp3 or wav.",
+    "titleLabel": "Call title",
+    "titlePlaceholder": "For example: Supplier call, March",
+    "languageLabel": "Language spoken in the call",
+    "langAuto": "Detect automatically",
+    "langEn": "English",
+    "langDe": "German",
+    "consentTitle": "Before you upload",
+    "consentInformed": "Everyone on this call knew it was recorded and agreed to AI analysis of voice and facial movement.",
+    "consentExternal": "This is a call with an outside party (client, investor, partner, supplier). It is not a call with my own employees or colleagues, and not a job interview.",
+    "consentTerms": "I accept the beta terms.",
+    "termsLink": "Read the terms",
+    "button": "Upload and analyse",
+    "buttonHelp": "Tick all three boxes and choose a file to continue.",
+    "uploading": "Uploading {done} of {total} parts",
+    "progressLabel": "Upload progress",
+    "starting": "Preparing",
+    "finishing": "Starting the analysis",
+    "failed": "The upload stopped. Your file was not lost. Press the button to send it again.",
+    "resume": "Send again",
+    "errors": {
+      "consent_required": "All three confirmations are needed before an upload.",
+      "daily_limit": "You reached the limit of 10 calls per day. Try again tomorrow.",
+      "too_many_jobs": "Two analyses are already running. Wait until one finishes.",
+      "too_large": "This file is larger than the 2 GB limit.",
+      "generic": "The upload failed. Please try again."
+    }
+  },
+  "call": {
+    "back": "All calls",
+    "loadError": "We could not load this call.",
+    "notFound": "This call does not exist or was deleted.",
+    "notFinished": "This upload did not finish. Upload the file again to continue.",
+    "uploadAgain": "Upload again",
+    "stepsTitle": "Analysis in progress",
+    "stepsHelp": "You can leave this page. The analysis keeps running.",
+    "eta": "About {min} min left",
+    "etaSoon": "Less than a minute left",
+    "steps": {
+      "transcribing": "Writing the transcript",
+      "labelling_speakers": "Telling the speakers apart",
+      "reading_voice": "Reading the voice",
+      "reading_face": "Reading facial movement",
+      "finding_moments": "Finding moments to check",
+      "writing_debrief": "Writing the debrief",
+      "cutting_clips": "Cutting short clips"
+    },
+    "queued": "Waiting for a free slot.",
+    "failedTitle": "The analysis failed",
+    "failedBody": "Something went wrong while processing this call. You can delete it and try again with the same file.",
+    "failedDetail": "Details",
+    "counterpartTitle": "Who is the outside party?",
+    "counterpartBody": "We found these speakers. Pick the person on the other side of the call. The debrief looks at their words and signals.",
+    "speaker": "Speaker {label}",
+    "utterances": "{n} turns",
+    "counterpartConfirm": "This is the counterpart",
+    "counterpartError": "We could not save your choice. Try again."
+  },
+  "debrief": {
+    "loadError": "We could not load the debrief.",
+    "quality": {
+      "good": "Video quality: good",
+      "limited": "Video quality: limited",
+      "none": "No video, voice and words only"
+    },
+    "qualityNotes": "Quality notes",
+    "evalBanner": "Rate every moment. Then we show what the analysis saw.",
+    "evalProgress": "{done} of {total} rated",
+    "evalProgressLabel": "Rating progress",
+    "revealedTitle": "Done. Here is what the analysis saw.",
+    "revealedBody": "Cards now show where the signals came from. Random moments are labelled so you can compare.",
+    "momentsTitle": "Moments to check",
+    "momentsTitleEval": "Moments to rate",
+    "momentTime": "Time {start} to {end}",
+    "momentN": "Moment {n}",
+    "before": "Before",
+    "after": "After",
+    "clip": "Clip of this moment",
+    "noClip": "No clip for this moment.",
+    "useful": "Was this moment worth checking?",
+    "comment": "Comment (optional)",
+    "commentPlaceholder": "What did you notice? Up to 500 characters.",
+    "saveComment": "Save comment",
+    "rated": "Rating saved",
+    "rateError": "We could not save your rating. Try again.",
+    "randomLabel": "Random moment, for comparison",
+    "channels": {
+      "face": "Face",
+      "voice": "Voice",
+      "body": "Body"
+    },
+    "confidence": {
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low"
+    },
+    "confidenceLabel": "Confidence: {level}",
+    "confidenceSegments": "Confidence {level}, {n} of 3",
+    "said": "They said",
+    "showed": "Signals showed",
+    "cues": "Cues",
+    "summaryTitle": "Top line",
+    "caveatsTitle": "Keep in mind",
+    "topicsTitle": "Topics",
+    "topicLabels": {
+      "Positive": "Positive",
+      "Mixed": "Mixed",
+      "Negative": "Negative"
+    },
+    "topicsHelp": "Tone of the words on each topic. This is about wording, not about feelings.",
+    "pointTitle": "Point to check",
+    "pointAt": "At {time}",
+    "nextTitle": "Questions for next time",
+    "timelineTitle": "Timeline",
+    "timelineHelp": "Each line is scaled to its own range. Select a marker to jump to its moment.",
+    "timelineWords": "Word sentiment",
+    "timelineSignal": "Nonverbal signal",
+    "timelineMarker": "Moment at {time}",
+    "timelineAlt": "Timeline of word sentiment and nonverbal signal with {n} markers.",
+    "transcriptTitle": "Transcript",
+    "searchLabel": "Search the transcript",
+    "searchPlaceholder": "Search words",
+    "searchCount": "{n} matches",
+    "searchNone": "No matches",
+    "counterpartTag": "counterpart",
+    "momentTag": "Moment",
+    "goToMoment": "Go to this moment",
+    "usefulnessTitle": "How useful was this debrief?",
+    "usefulnessScale": "1 means not useful, 5 means very useful.",
+    "usefulnessThanks": "Thank you. This helps us improve the beta.",
+    "usefulnessScore": "{n} out of 5",
+    "export": "Download as JSON",
+    "footer": "Signals, not verdicts",
+    "footerLink": "How this works",
+    "deleteButton": "Delete this call",
+    "deleteTitle": "Delete this call?",
+    "deleteBody": "The recording, clips, transcript and debrief are removed at once. This cannot be undone.",
+    "deleteConfirm": "Delete for good",
+    "deleting": "Deleting",
+    "noMoments": "No moments to check were found in this call."
+  },
+  "settings": {
+    "title": "Settings",
+    "account": "Account",
+    "languageTitle": "Language",
+    "languageHelp": "Used across the app. Saved to your account.",
+    "retentionTitle": "How long we keep clips",
+    "retentionHelp": "Clips and debriefs are deleted after this many days. The raw recording is deleted right after processing.",
+    "days": "{n} days",
+    "dangerTitle": "Delete all my data",
+    "dangerBody": "Removes every call, recording, clip, transcript and debrief linked to your account.",
+    "dangerButton": "Delete all my calls",
+    "dangerConfirmTitle": "Delete every call?",
+    "dangerConfirm": "Delete everything",
+    "dangerDone": "All your calls were deleted.",
+    "loadError": "We could not load your settings.",
+    "saveError": "We could not save your settings."
+  },
+  "admin": {
+    "title": "Admin",
+    "forbidden": "This page is for administrators.",
+    "statsTitle": "Beta numbers",
+    "users": "Users",
+    "calls": "Calls",
+    "failed": "Failed calls",
+    "avgProc": "Seconds of processing per media minute",
+    "rated": "Rated moments",
+    "nFlagged": "Flagged moments rated",
+    "nRandom": "Random moments rated",
+    "usefulFlagged": "Useful rate, flagged",
+    "usefulRandom": "Useful rate, random",
+    "byConfidence": "Useful rate by confidence",
+    "byChannel": "Useful rate by channel",
+    "barMet": "Bar met",
+    "barUnknown": "Not enough ratings yet",
+    "barYes": "Yes",
+    "barNo": "No",
+    "invitesTitle": "Invites",
+    "maxUses": "Maximum uses",
+    "expiresDays": "Expires in days",
+    "createInvite": "Create invite",
+    "newCode": "New code",
+    "noInvites": "No invites yet.",
+    "failedTitle": "Failed jobs",
+    "noFailed": "No failed jobs.",
+    "csv": "Download feedback CSV",
+    "loadError": "We could not load this data."
+  },
+  "how": {
+    "title": "How it works",
+    "lead": "SixthAI finds moments in a call where what was said and what the voice, face and body did point in different directions. It shows you where to look. You decide what it means.",
+    "verdictTitle": "Signals, not verdicts",
+    "verdictBody": "Every moment is a prompt to check something, never a conclusion about a person. This is not lie detection, and it does not put a label on anyone.",
+    "researchTitle": "What the research says",
+    "research": [
+      "Humans spot lies about 54% of the time, barely above chance (Bond and DePaulo 2006).",
+      "Facial movements alone do not reliably show feelings (Barrett et al. 2019)."
+    ],
+    "stepsTitle": "What happens to your recording",
+    "steps": [
+      "You upload a recording of a call with an outside party and confirm that everyone agreed to the analysis.",
+      "We write a transcript and read voice, facial movement and body movement.",
+      "We look for moments where the words and the signals diverge, and cut a short clip for each.",
+      "You check each moment against what you know of the call."
+    ],
+    "limitsTitle": "Quality limits",
+    "limits": [
+      "Poor audio, low light, small faces, and people looking away all weaken the signals.",
+      "Audio-only calls give voice and words only. There are no clips.",
+      "Cultural and personal differences change how people speak and move. Treat every moment as a question."
+    ],
+    "randomTitle": "Why random moments are mixed in",
+    "randomBody": "During the beta we mix an equal number of random, unlabelled moments in with the flagged ones. You rate all of them first. Only then do we show which were flagged. This tells us whether flagged moments are really more useful than chance. It stops you from rating a moment higher just because the app flagged it.",
+    "legalNote": "[LEGAL REVIEW NEEDED] Wording on this page may change after legal review."
+  },
+  "privacy": {
+    "title": "Privacy",
+    "legal": "[LEGAL REVIEW NEEDED] This is placeholder text. It is not legal advice and has not been reviewed.",
+    "sections": [
+      {
+        "h": "What we collect",
+        "p": [
+          "Your account email, the recordings you upload, and the transcript, signals and debrief we create from them.",
+          "Your ratings and comments on moments and on debriefs."
+        ]
+      },
+      {
+        "h": "How long we keep it",
+        "p": [
+          "The raw recording and the audio extract are deleted right after processing.",
+          "Clips, transcript and debrief are kept for the number of days you choose in Settings (7, 30 or 90), then deleted.",
+          "You can delete a call, or every call, at any time. Deletion is immediate."
+        ]
+      },
+      {
+        "h": "Who can see it",
+        "p": [
+          "Only you can see your calls. Administrators see aggregate numbers only. They cannot read your transcripts, quotes or clips.",
+          "[LEGAL REVIEW NEEDED] List of processors and transfers to be added."
+        ]
+      },
+      {
+        "h": "Other people on your calls",
+        "p": [
+          "You confirm that everyone on the call knew about the recording and agreed to AI analysis of voice and facial movement before you upload.",
+          "[LEGAL REVIEW NEEDED] Legal basis, rights of data subjects and contact details to be added."
+        ]
+      }
+    ]
+  },
+  "terms": {
+    "title": "Beta terms",
+    "legal": "[LEGAL REVIEW NEEDED] This is placeholder text. It is not legal advice and has not been reviewed.",
+    "sections": [
+      {
+        "h": "What this is",
+        "p": [
+          "A private beta of an analysis tool. It may change, fail or be switched off without notice.",
+          "Signals, not verdicts. The output is not lie detection and must not be used as proof of anything about a person."
+        ]
+      },
+      {
+        "h": "What you may upload",
+        "p": [
+          "Recordings of calls with an outside party such as a client, investor, partner or supplier, where everyone knew about the recording and agreed to AI analysis of voice and facial movement.",
+          "Do not upload calls with your own employees or colleagues. Do not upload job interviews."
+        ]
+      },
+      {
+        "h": "Decisions",
+        "p": [
+          "Do not use a debrief as the sole basis for a decision that affects someone, such as hiring, firing or credit.",
+          "[LEGAL REVIEW NEEDED] Liability, warranty and governing law to be added."
+        ]
+      }
+    ]
+  }
+}
