@@ -1,0 +1,434 @@
+"""Event detectors for face, voice and body.
+
+Each detector compares a person to their own baseline (sixthai.baseline) and returns plain
+movement events. No detector names a feeling; an event is "AU4 rose", not what it means.
+
+Thresholds come from docs/SPEC.md. Where a SPEC number could not meet the synthetic targets,
+or the SPEC is silent, the value used here is named in a constant and explained in docs/EVAL.md.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+
+import numpy as np
+
+from sixthai.baseline import MIN_BASELINE_N_UTT, baseline_mask, robust_z
+from sixthai.types import BodySeries, Event, FaceSeries, Utterance, VoiceFeat
+
+# ---------------------------------------------------------------- face (SPEC values)
+MICRO_Z = 3.0            # SPEC: AU z >= 3.0
+MICRO_MAX_S = 0.5        # SPEC: rises and falls within <= 0.5 s
+MICRO_MIN_FRAMES = 2     # SPEC: >= 2 consecutive frames
+MIN_BOX_H = 80.0         # SPEC: box_h >= 80 px (applied to micro and macro, see EVAL.md)
+MACRO_WIN_S = 3.0        # SPEC: rolling 3 s mean
+MACRO_Z = 2.0            # SPEC: mean z >= 2.0
+MACRO_MIN_S = 1.5        # SPEC: for >= 1.5 s
+MACRO_MIN_VALID = 0.5    # a 3 s window needs half its frames to have a face
+AU6_PRESENT_Z = 2.0      # AU12 counts as "with AU6" if mean AU6 z over the event reaches this
+MICRO_SETTLE_S = 0.3     # a micro event must be near baseline this close before and after
+MICRO_SETTLE_Z = 1.5     # "near baseline" means some frame below this z
+AU_SCALE_FLOOR = 0.005   # blendshape units; guards MAD = 0 on AUs that never fire
+
+# Negative-leaning face cues (SPEC). AU14 is already max(L, R), so a one-sided dimple scores.
+# AU12_asym is the same one-sided pattern on the lip corner and is treated as a weak cue.
+NEGATIVE_AUS: dict[str, float] = {
+    "AU4": 1.0, "AU9": 1.0, "AU14": 1.0, "AU15": 1.0, "AU23_24": 1.0, "gaze_away": 1.0,
+    "AU12_asym": 0.5,
+}
+CONTEXT_AUS = ("AU1", "AU2", "AU7")   # reported, never counted as divergence
+WEAK_WEIGHT = 0.5                      # SPEC: AU12 without AU6 = weak (0.5)
+
+# ---------------------------------------------------------------- voice
+# SPEC values are pitch z <= -1.5 or >= 2, rate z <= -1.5, latency z >= 2. On noise-only
+# utterances the two -1.5 cut-offs each fire on about 7%, above the 5% target, so those two move
+# to -2.0. The others keep the SPEC value. Latency keeps the SPEC 2.0 but is z-scored on log seconds: pause lengths are skewed,
+# and on raw seconds the long tail fires on about 6% of ordinary replies. EVAL.md has the numbers.
+SPEC_VOICE = {"pitch_low": -1.5, "pitch_high": 2.0, "rate_low": -1.5, "latency_high": 2.0}
+VOICE = {"pitch_low": -2.0, "pitch_high": 2.0, "rate_low": -2.0, "latency_high": 2.0}
+LATENCY_FLOOR_S = 0.05     # overlaps and instant replies are clamped before the log
+FILLED_PAUSES_MIN = 2      # SPEC: >= 2 in one utterance
+FILLED_PAUSES_OVER_MEDIAN = 2  # and at least this many above the speaker's own median
+RATE_MIN_WORDS = 3         # words per second is meaningless on a one-word "yes"
+RATE_MIN_S = 1.0
+
+# ---------------------------------------------------------------- body
+LEAN_Z = -2.0            # SPEC: torso_size z <= -2
+LEAN_SMOOTH_S = 1.0
+LEAN_MIN_S = 1.0
+NOD_WINDOW_S = 10.0      # SPEC: >= 2 nods per 10 s
+NOD_MIN_COUNT = 2
+NOD_QUIET_S = 3.0        # "rate drops to 0": no nod for this long after the last one
+NOD_PROMINENCE_SD = 4.0  # a nod is a pitch excursion of this many robust SDs from trend
+NOD_DETREND_S = 2.0
+FREEZE_RATIO = 0.3       # rolling motion below 30% of the person's median motion
+FREEZE_SMOOTH_S = 1.0
+FREEZE_MIN_S = 1.0       # SPEC is silent; 1 s of near stillness after 1 s smoothing
+TOUCH_DIST = 0.6         # wrist within 0.6 shoulder widths of the nose
+TOUCH_MIN_S = 0.5        # SPEC: >= 0.5 s
+
+
+# ================================================================ shared helpers
+def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    """Inclusive (first, last) index pairs of consecutive True values."""
+    m = np.asarray(mask, dtype=bool)
+    if m.size == 0:
+        return []
+    d = np.diff(np.concatenate(([0], m.astype(np.int8), [0])))
+    starts = np.flatnonzero(d == 1)
+    ends = np.flatnonzero(d == -1) - 1
+    return list(zip(starts.tolist(), ends.tolist(), strict=True))
+
+
+def rolling_mean_time(
+    t: np.ndarray, x: np.ndarray, width_s: float, min_valid: float = 0.5, fps: float | None = None
+) -> np.ndarray:
+    """Centred rolling mean over `width_s` seconds, NaN-safe, works on irregular `t`.
+
+    A window with fewer than `min_valid` of its expected frames finite returns NaN.
+    """
+    t = np.asarray(t, dtype=float)
+    x = np.asarray(x, dtype=float)
+    n = t.size
+    if n == 0:
+        return np.zeros(0)
+    ok = np.isfinite(x)
+    cs = np.concatenate(([0.0], np.cumsum(np.where(ok, x, 0.0))))
+    cn = np.concatenate(([0], np.cumsum(ok)))
+    lo = np.searchsorted(t, t - width_s / 2, side="left")
+    hi = np.searchsorted(t, t + width_s / 2, side="right")
+    cnt = cn[hi] - cn[lo]
+    expected = width_s * fps if fps and fps > 0 else (hi - lo)
+    out = np.full(n, np.nan)
+    good = (cnt > 0) & (cnt >= min_valid * np.asarray(expected))
+    out[good] = (cs[hi] - cs[lo])[good] / cnt[good]
+    return out
+
+
+def _frame_dt(t: np.ndarray, fps: float) -> float:
+    if fps and fps > 0:
+        return 1.0 / fps
+    if t.size > 1:
+        return float(np.median(np.diff(t)))
+    return 0.04
+
+
+def _face_to_speaker(speaker_face_map: Mapping[str, int]) -> dict[int, str]:
+    return {fid: spk for spk, fid in speaker_face_map.items()}
+
+
+def _label(face_id: int, inv: Mapping[int, str]) -> str:
+    return inv.get(face_id, f"face{face_id}")
+
+
+# ================================================================ face
+def _au_z(fs: FaceSeries, key: str, call_duration: float | None) -> np.ndarray:
+    n = fs.t.size
+    raw = fs.au.get(key)
+    if raw is None or raw.size != n:
+        return np.full(n, np.nan)
+    vals = np.asarray(raw, dtype=float).copy()
+    box = np.asarray(fs.box_h, dtype=float)
+    vals[~(np.isfinite(box) & (box >= MIN_BOX_H))] = np.nan
+    return robust_z(vals, fs.t, call_duration, scale_floor=AU_SCALE_FLOOR)
+
+
+def _micro_runs(z: np.ndarray, t: np.ndarray, dt: float) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    above = np.isfinite(z) & (z >= MICRO_Z)
+    n = z.size
+    for i0, i1 in _runs(above):
+        if i1 - i0 + 1 < MICRO_MIN_FRAMES:
+            continue
+        if np.any(np.diff(t[i0 : i1 + 1]) > 1.5 * dt):
+            continue  # a time gap inside the run means dropped frames, not a rise and fall
+        if (t[i1] - t[i0]) + dt > MICRO_MAX_S + 1e-9:
+            continue
+        # Must be seen to rise from and fall back to a measured frame below threshold.
+        if i0 == 0 or i1 == n - 1:
+            continue
+        if not (np.isfinite(z[i0 - 1]) and np.isfinite(z[i1 + 1])):
+            continue
+        # "Rises and falls": a flicker on top of a held raise is not a micro event.
+        before = z[(t >= t[i0] - MICRO_SETTLE_S) & (t < t[i0])]
+        after = z[(t > t[i1]) & (t <= t[i1] + MICRO_SETTLE_S)]
+        if not (np.nanmin(before) < MICRO_SETTLE_Z and np.nanmin(after) < MICRO_SETTLE_Z):
+            continue
+        out.append((i0, i1))
+    return out
+
+
+def _macro_runs(
+    z: np.ndarray, t: np.ndarray, fps: float
+) -> tuple[list[tuple[int, int]], np.ndarray]:
+    rm = rolling_mean_time(t, z, MACRO_WIN_S, MACRO_MIN_VALID, fps)
+    above = np.isfinite(rm) & (rm >= MACRO_Z)
+    dt = _frame_dt(t, fps)
+    runs = [(a, b) for a, b in _runs(above) if (t[b] - t[a]) + dt >= MACRO_MIN_S]
+    return runs, rm
+
+
+def _au12_kind(au6z: np.ndarray, i0: int, i1: int, suffix: str) -> tuple[str, bool, float]:
+    # Mean, not peak: one jittery AU6 frame should not turn a lone AU12 into a full one.
+    seg = au6z[i0 : i1 + 1]
+    au6_mean = float(np.nanmean(seg)) if np.any(np.isfinite(seg)) else float("nan")
+    if np.isfinite(au6_mean) and au6_mean >= AU6_PRESENT_Z:
+        return f"AU12{suffix}", False, 1.0
+    return f"AU12_no_AU6{suffix}", True, WEAK_WEIGHT
+
+
+def detect_face_events(
+    faces: Iterable[FaceSeries],
+    speaker_face_map: Mapping[str, int],
+    call_duration: float | None = None,
+) -> list[Event]:
+    """Micro events (<= 0.5 s spikes) and macro shifts (3 s mean) per AU, per face.
+
+    Faces not in `speaker_face_map` are labelled "face<id>" so they never match a speaker.
+    """
+    inv = _face_to_speaker(speaker_face_map)
+    events: list[Event] = []
+    for fs in faces:
+        t = np.asarray(fs.t, dtype=float)
+        if t.size < 3:
+            continue
+        dt = _frame_dt(t, fs.fps)
+        spk = _label(fs.face_id, inv)
+        zs = {k: _au_z(fs, k, call_duration) for k in fs.au}
+        au6z = zs.get("AU6", np.full(t.size, np.nan))
+        for key, z in zs.items():
+            if key == "AU6" or not np.any(np.isfinite(z)):
+                continue
+            runs, rm = _macro_runs(z, t, fs.fps)
+            for i0, i1 in runs:
+                events.append(_face_event(key, rm, t, dt, i0, i1, "_shift", spk, au6z, fs))
+            held = [(t[a], t[b] + dt) for a, b in runs]
+            for i0, i1 in _micro_runs(z, t, dt):
+                if any(h0 <= t[i0] and t[i1] <= h1 for h0, h1 in held):
+                    continue  # already covered by the shift of the same AU
+                events.append(_face_event(key, z, t, dt, i0, i1, "_micro", spk, au6z, fs))
+    events.sort(key=lambda e: (e.start, e.kind))
+    return events
+
+
+def _face_event(
+    key: str, z: np.ndarray, t: np.ndarray, dt: float, i0: int, i1: int,
+    suffix: str, spk: str, au6z: np.ndarray, fs: FaceSeries,
+) -> Event:
+    peak = float(np.nanmax(z[i0 : i1 + 1]))
+    if key == "AU12":
+        kind, neg, w = _au12_kind(au6z, i0, i1, suffix)
+    elif key in NEGATIVE_AUS:
+        kind, neg, w = f"{key}{suffix}", True, NEGATIVE_AUS[key]
+    else:
+        kind, neg, w = f"{key}{suffix}", False, 1.0
+    return Event(
+        channel="face", kind=kind, start=float(t[i0]), end=float(t[i1] + dt),
+        peak_z=peak, speaker=spk, negative_leaning=neg, weight=w,
+        details={"au": key, "face_id": fs.face_id, "frames": int(i1 - i0 + 1)},
+    )
+
+
+# ================================================================ voice
+@dataclass
+class _UttFeat:
+    utt: Utterance
+    feat: VoiceFeat
+
+
+def _n_words(u: Utterance) -> int:
+    return len(u.words) if u.words else len(u.text.split())
+
+
+def detect_voice_events(
+    voice_feats: Sequence[VoiceFeat],
+    utterances: Sequence[Utterance],
+    call_duration: float | None = None,
+    thresholds: Mapping[str, float] | None = None,
+) -> list[Event]:
+    """Per-utterance voice events, z-scored per speaker across that speaker's utterances."""
+    th = dict(VOICE if thresholds is None else thresholds)
+    by_idx = {u.index: u for u in utterances}
+    if call_duration is None and utterances:
+        call_duration = max(u.end for u in utterances)
+    per_spk: dict[str, list[_UttFeat]] = {}
+    for vf in voice_feats:
+        u = by_idx.get(vf.utt_index)
+        if u is not None:
+            per_spk.setdefault(u.speaker, []).append(_UttFeat(u, vf))
+
+    events: list[Event] = []
+    for spk, rows in per_spk.items():
+        rows.sort(key=lambda r: r.utt.start)
+        starts = np.array([r.utt.start for r in rows])
+        pitch = np.array([_f(r.feat.pitch_mean) for r in rows])
+        rate_ok = np.array(
+            [_n_words(r.utt) >= RATE_MIN_WORDS and (r.utt.end - r.utt.start) >= RATE_MIN_S
+             for r in rows]
+        )
+        rate = np.where(rate_ok, np.array([_f(r.feat.rate_wps) for r in rows]), np.nan)
+        lat = np.array([_f(r.feat.latency_s) for r in rows])
+        log_lat = np.log(np.maximum(lat, LATENCY_FLOOR_S))  # NaN stays NaN
+        zp = robust_z(pitch, starts, call_duration, min_n=MIN_BASELINE_N_UTT)
+        zr = robust_z(rate, starts, call_duration, min_n=MIN_BASELINE_N_UTT)
+        zl = robust_z(log_lat, starts, call_duration, min_n=MIN_BASELINE_N_UTT)
+        fp = np.array([r.feat.filled_pauses for r in rows], dtype=float)
+        fp_med = float(np.median(fp)) if fp.size else 0.0
+        fp_min = max(FILLED_PAUSES_MIN, fp_med + FILLED_PAUSES_OVER_MEDIAN)
+
+        for i, r in enumerate(rows):
+            u = r.utt
+            base = {"utt_index": u.index}
+            if np.isfinite(zp[i]) and zp[i] <= th["pitch_low"]:
+                events.append(_voice(spk, "pitch_down", u.start, u.end, zp[i], base))
+            if np.isfinite(zp[i]) and zp[i] >= th["pitch_high"]:
+                events.append(_voice(spk, "pitch_up", u.start, u.end, zp[i], base))
+            if np.isfinite(zr[i]) and zr[i] <= th["rate_low"]:
+                events.append(_voice(spk, "rate_down", u.start, u.end, zr[i], base))
+            if np.isfinite(zl[i]) and zl[i] >= th["latency_high"]:
+                lat_s = float(lat[i])
+                events.append(_voice(spk, "latency_up", u.start - lat_s, u.start, zl[i],
+                                     {**base, "latency_s": lat_s}))
+            if fp[i] >= fp_min:
+                events.append(_voice(spk, "filled_pauses", u.start, u.end, float(fp[i]),
+                                     {**base, "count": int(fp[i])}))
+    events.sort(key=lambda e: (e.start, e.kind))
+    return events
+
+
+def _f(v: float | None) -> float:
+    return float("nan") if v is None else float(v)
+
+
+def _voice(spk: str, kind: str, s: float, e: float, z: float, details: dict) -> Event:
+    return Event(channel="voice", kind=kind, start=float(s), end=float(e), peak_z=float(z),
+                 speaker=spk, negative_leaning=True, weight=1.0, details=details)
+
+
+# ================================================================ body
+def detect_body_events(
+    bodies: Iterable[BodySeries],
+    speaker_face_map: Mapping[str, int],
+    call_duration: float | None = None,
+) -> list[Event]:
+    """Lean back, nodding stops, freeze and self-touch. Arms crossed is skipped in the spike."""
+    inv = _face_to_speaker(speaker_face_map)
+    events: list[Event] = []
+    for bs in bodies:
+        t = np.asarray(bs.t, dtype=float)
+        if t.size < 3:
+            continue
+        spk = _label(bs.face_id, inv)
+        events += _lean_back(bs, t, spk, call_duration)
+        events += _nodding_stops(bs, t, spk)
+        events += _freeze(bs, t, spk, call_duration)
+        events += _self_touch(bs, t, spk)
+    events.sort(key=lambda e: (e.start, e.kind))
+    return events
+
+
+def _body(spk: str, kind: str, t: np.ndarray, i0: int, i1: int, dt: float, z: float,
+          face_id: int) -> Event:
+    return Event(channel="body", kind=kind, start=float(t[i0]), end=float(t[i1] + dt),
+                 peak_z=float(z), speaker=spk, negative_leaning=True, weight=1.0,
+                 details={"face_id": face_id})
+
+
+def _lean_back(bs: BodySeries, t: np.ndarray, spk: str, dur: float | None) -> list[Event]:
+    dt = _frame_dt(t, bs.fps)
+    z = robust_z(np.asarray(bs.torso_size, float), t, dur)
+    zs = rolling_mean_time(t, z, LEAN_SMOOTH_S, 0.5, bs.fps)
+    out = []
+    for i0, i1 in _runs(np.isfinite(zs) & (zs <= LEAN_Z)):
+        if t[i1] - t[i0] + dt >= LEAN_MIN_S:
+            out.append(_body(spk, "lean_back", t, i0, i1, dt,
+                             float(np.nanmin(zs[i0 : i1 + 1])), bs.face_id))
+    return out
+
+
+def find_nods(t: np.ndarray, head_pitch: np.ndarray, fps: float) -> np.ndarray:
+    """Times of nods: head pitch excursions far above the person's own jitter."""
+    from scipy.signal import find_peaks
+
+    x = np.asarray(head_pitch, dtype=float)
+    if x.size < 5 or np.isfinite(x).sum() < 5:
+        return np.zeros(0)
+    smooth = rolling_mean_time(t, x, 0.12, 0.5, fps)
+    trend = rolling_mean_time(t, x, NOD_DETREND_S, 0.5, fps)
+    d = smooth - trend
+    ok = np.isfinite(d)
+    if ok.sum() < 5:
+        return np.zeros(0)
+    med = np.median(d[ok])
+    sd = 1.4826 * np.median(np.abs(d[ok] - med)) + 1e-6
+    # Sign conventions for pitch differ between trackers, so a nod is an excursion either way.
+    filled = np.abs(np.where(ok, d, med) - med)
+    dist = max(1, round(0.25 * (fps if fps > 0 else 25)))
+    peaks, _ = find_peaks(filled, height=NOD_PROMINENCE_SD * sd,
+                          prominence=NOD_PROMINENCE_SD * sd / 2, distance=dist)
+    peaks = peaks[ok[peaks]]
+    return t[peaks]
+
+
+def _nodding_stops(bs: BodySeries, t: np.ndarray, spk: str) -> list[Event]:
+    dt = _frame_dt(t, bs.fps)
+    nods = find_nods(t, bs.head_pitch, bs.fps)
+    if nods.size < NOD_MIN_COUNT:
+        return []
+    visible = np.isfinite(np.asarray(bs.head_pitch, float))
+    out = []
+    for k, tn in enumerate(nods):
+        nxt = nods[k + 1] if k + 1 < nods.size else np.inf
+        if nxt - tn <= NOD_QUIET_S:
+            continue  # nodding continues
+        recent = int(np.sum((nods > tn - NOD_WINDOW_S) & (nods <= tn)))
+        if recent < NOD_MIN_COUNT:
+            continue
+        # The quiet stretch must actually be observed, or a lost track reads as a stop.
+        q0 = int(np.searchsorted(t, tn, side="right"))
+        q1 = int(np.searchsorted(t, tn + NOD_QUIET_S, side="right")) - 1
+        if q1 <= q0 or t[q1] - tn < NOD_QUIET_S - 2 * dt:
+            continue
+        if visible[q0 : q1 + 1].mean() < 0.8:
+            continue
+        ev = _body(spk, "nodding_stop", t, q0, q1, dt, float(recent), bs.face_id)
+        ev.details["nods_before"] = recent
+        out.append(ev)
+    return out
+
+
+def _freeze(bs: BodySeries, t: np.ndarray, spk: str, dur: float | None) -> list[Event]:
+    dt = _frame_dt(t, bs.fps)
+    m = np.asarray(bs.motion_energy, dtype=float)
+    z = robust_z(m, t, dur)
+    if not np.any(np.isfinite(z)):
+        return []
+    use = np.isfinite(m) & baseline_mask(t, dur)
+    if use.sum() < 20:
+        use = np.isfinite(m)
+    med = float(np.median(m[use]))
+    if med <= 0:
+        return []
+    sm = rolling_mean_time(t, m, FREEZE_SMOOTH_S, 0.5, bs.fps)
+    zsm = rolling_mean_time(t, z, FREEZE_SMOOTH_S, 0.5, bs.fps)
+    out = []
+    for i0, i1 in _runs(np.isfinite(sm) & (sm <= FREEZE_RATIO * med)):
+        if t[i1] - t[i0] + dt >= FREEZE_MIN_S:
+            out.append(_body(spk, "freeze", t, i0, i1, dt,
+                             float(np.nanmin(zsm[i0 : i1 + 1])), bs.face_id))
+    return out
+
+
+def _self_touch(bs: BodySeries, t: np.ndarray, spk: str) -> list[Event]:
+    dt = _frame_dt(t, bs.fps)
+    d = np.asarray(bs.wrist_face_dist, dtype=float)
+    out = []
+    for i0, i1 in _runs(np.isfinite(d) & (d <= TOUCH_DIST)):
+        if np.any(np.diff(t[i0 : i1 + 1]) > 1.5 * dt):
+            continue
+        if t[i1] - t[i0] + dt >= TOUCH_MIN_S:
+            ev = _body(spk, "self_touch", t, i0, i1, dt, float(np.nanmin(d[i0 : i1 + 1])),
+                       bs.face_id)
+            ev.details["min_dist"] = ev.peak_z
+            out.append(ev)
+    return out

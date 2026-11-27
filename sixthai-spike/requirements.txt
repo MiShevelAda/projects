@@ -1,0 +1,10 @@
+numpy
+scipy
+pytest
+ruff
+mypy
+anthropic
+opencv-python-headless
+mediapipe
+faster-whisper
+praat-parselmouth

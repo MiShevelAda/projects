@@ -1,0 +1,15 @@
+# This repo is PUBLIC. Recordings, transcripts and outputs of real calls never get committed.
+fixtures/private/
+out/
+*.mp4
+*.mov
+*.webm
+*.mkv
+*.m4a
+*.mp3
+*.wav
+.env
+__pycache__/
+.venv/
+*.task
+models/
