@@ -322,3 +322,42 @@ def test_body_channel_needs_visible_shoulders():
     bs.torso_size[(bs.t > 5) & (bs.t < 13)] = np.nan          # shoulders out of frame
     f = run([u], {1: AGREE}, events, bodies=[bs])
     assert flagged(f) == []
+
+
+# ---------------------------------------------------------------- optical-flow events
+def flow_ev(s, e, roi="brow_l", direction="down", spk="S2", neg=True):
+    return Event("face", "flow_brow_micro", s, e, 5.0, spk, neg, 1.0,
+                 {"source": "flow", "roi": roi, "direction": direction})
+
+
+def test_flow_event_counts_in_the_face_channel_and_can_be_left_out():
+    u = utt(1, "S2", 10.0, 12.0)
+    events = [flow_ev(11.0, 11.12), ev("voice", "latency_up", 8.5, 10.0)]
+    f = flagged(run([u, *background()], {1: AGREE}, events))
+    assert len(f) == 1 and f[0].channels == ["face", "voice"]
+    assert f[0].flow == {"flow_on": True, "flow_event_in_window": True,
+                         "flagged_without_flow": False}
+    assert any("left brow region moved down" in c for c in f[0].cues)
+    assert not any(BANNED.search(c) for c in f[0].cues)
+    assert flagged(run([u, *background()], {1: AGREE}, events, use_flow=False)) == []
+
+
+def test_flow_record_says_when_the_moment_stands_without_flow():
+    u = utt(1, "S2", 10.0, 12.0)
+    events = [flow_ev(11.0, 11.12), ev("face", "AU4_micro", 11.0, 11.2),
+              ev("voice", "latency_up", 8.5, 10.0)]
+    ms = run([u, *background()], {1: AGREE}, events)
+    f = flagged(ms)
+    assert len(f) == 1 and f[0].flow["flagged_without_flow"] is True
+    off = flagged(run([u, *background()], {1: AGREE}, events, use_flow=False))
+    assert len(off) == 1 and off[0].flow["flow_on"] is False
+    for m in ms:
+        if m.kind == "control":
+            assert m.flow["flagged_without_flow"] is False
+
+
+def test_neutral_flow_event_does_not_diverge():
+    u = utt(1, "S2", 10.0, 12.0)
+    events = [flow_ev(11.0, 11.12, direction="up", neg=False),
+              ev("voice", "latency_up", 8.5, 10.0)]
+    assert flagged(run([u, *background()], {1: AGREE}, events)) == []

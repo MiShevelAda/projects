@@ -57,3 +57,48 @@ no ground truth about what anyone felt.
 `sixthai.audio.extract_audio` raises `NoAudioTrackError` (a ValueError): "This file has no sound
 track. SixthAI needs the audio of the call." `python -m sixthai.run` prints it without a
 traceback and exits 2. `probe` reports `has_audio`.
+
+## (h) An optical-flow micro-motion spotter, judged as its own signal (2026-11-27)
+(Asked for as entry (g); (g) was already taken by the no-sound-track entry.)
+
+`sixthai/flowspot.py` measures brief motion of 8 face regions with DIS optical flow on a crop
+stabilised against head motion, and reports movement events only: which region moved, which
+way, when, how far. Negative-leaning only where the SPEC already treats the movement so: brow
+down or inward, nose up, mouth corner down. It is OFF by default (`FLOW_SPOTTER=1` turns it on; see (i)) and,
+when on, its events join the face channel. Details and every number: `docs/EVAL.md`, "Optical-flow spotter
+(2026-11-27)".
+
+- **Licence rule.** Written from scratch on standard OpenCV calls after the published ideas
+  (main directional mean optical flow, feature difference). No code from any spotting
+  repository was cloned, opened or copied; they carry no licence.
+- **Frame-rate limit.** At least 2 frames: 0.08 s at 25 fps, 0.067 s at 30 fps. A 1-frame
+  movement is never reported. The lab datasets these methods come from are 100 to 200 fps.
+- **Tuned on WolfgangLanger, tested on speaker_180s.** The test clip was looked at after the
+  freeze to explain why it made no flow event; two stabilisation changes were tried on it and
+  neither was adopted, and no detector setting changed.
+- **Before and after, false alarms.** speaker_180s: combined face channel 6% of 5 s windows
+  before and 6% after (bar of 25% met), 0 flow events in 180 s. WolfgangLanger (native fps):
+  75% before and after, 3.0 negative-leaning flow events per minute.
+- **Before and after, injected brow shifts** (guard off, 2 frames or more, 1 to 3 px):
+  blendshapes at chance on both clips (a warp does not move blendshapes, as expected);
+  flow 42% against 11% chance on WolfgangLanger, 22 to 29% against 19 to 22% on speaker_180s,
+  and 50 to 53% against 12 to 15% at 6 px. With the guard on, as deployed, flow found none on
+  either clip: on a talking face the per-call threshold sits near 16 px of brow movement.
+- **Speed.** Face plus flow 0.66x real time for 720p at 30 fps (flow 0.18x).
+- **Unverified.** No real micro-expression, no ground truth, no call recording, two clips. The
+  guard settings are borrowed from the blendshape detector. Head turns leak into the regions.
+- **How to judge it.** As a separate signal, `face_flow`. `find_moments(use_flow=...)`, default
+  True, and each moment's sealed record (`flow_on`, `flow_event_in_window`,
+  `flagged_without_flow`, in `sealed/key.json` only) let the blind rating test compare the
+  moments that exist only because of flow with controls. If they are rated useful no more
+  often than controls, leave `FLOW_SPOTTER` off.
+
+### (i) The optical-flow spotter ships OFF by default (2026-11-28)
+
+Chosen by the orchestrator after reading the evidence in (h), not by Alex. As deployed (guards on) the
+spotter found nothing on the talking clip; unguarded recall on injected 1 to 3 px movements was 22 to 53
+percent against 11 to 22 percent for chance; on the expressive clip resampled to call-like frame rates
+the share of diverging 5 s windows rose from 75 to 100 percent; it adds about 0.2x real time of
+processing. A signal with that little evidence should not sit in every debrief by default, so
+`FLOW_SPOTTER` defaults to off. Turn it on (`FLOW_SPOTTER=1`) only for the blind comparison in (h);
+keep it only if moments that exist because of flow are rated useful more often than controls.

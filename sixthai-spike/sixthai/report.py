@@ -134,7 +134,8 @@ def build_rating_sheet(moments: list[Moment], utterances: list[Utterance],
         others = {o.utt_index for o in moments if o is not m}
         cards.append(_card(mid, m, utterances, others))
         key[mid] = {"kind": m.kind, "utt_index": m.utt_index, "cues": m.cues,
-                    "confidence": m.confidence, "channels": m.channels}
+                    "confidence": m.confidence, "channels": m.channels,
+                    "flow": dict(getattr(m, "flow", None) or {})}
     page = _PAGE.replace("__CARDS__", "".join(cards))
     html_path = out / "rating_sheet.html"
     key_path = sealed / "key.json"

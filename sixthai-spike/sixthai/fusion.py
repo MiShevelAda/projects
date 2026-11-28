@@ -30,6 +30,16 @@ FACE_QUALITY_PREFIXES = ("no_face_found", "low_fps", "face_visible", "face_small
 
 LEVELS = ("low", "medium", "high")
 
+# Optical-flow events (sixthai.flowspot) are face channel events whose kind starts with this.
+# They count towards the face channel like blendshape events; find_moments(use_flow=False)
+# drops them, so the blind test can be scored with and without the flow spotter.
+FLOW_PREFIX = "flow_"
+ROI_TEXT: dict[str, str] = {
+    "brow_l": "left brow", "brow_r": "right brow", "eyelid_l": "left upper eyelid",
+    "eyelid_r": "right upper eyelid", "nose": "nose", "mouth_l": "left mouth corner",
+    "mouth_r": "right mouth corner", "chin": "chin",
+}
+
 CUE_TEXT: dict[str, str] = {
     "AU1": "inner brows raised",
     "AU2": "outer brows raised",
@@ -55,8 +65,17 @@ CUE_TEXT: dict[str, str] = {
 }
 
 
+def is_flow(ev: Event) -> bool:
+    return ev.kind.startswith(FLOW_PREFIX)
+
+
 def cue_for(ev: Event) -> str:
     """Plain description of the observed movement, with timing."""
+    if is_flow(ev):
+        roi = ROI_TEXT.get(str(ev.details.get("roi")), "face")
+        moved = " ".join(["moved", str(ev.details.get("direction", "")).strip()]).strip()
+        return (f"{roi} region {moved} (brief, {ev.end - ev.start:.2f} s at "
+                f"{ev.start:.1f} s, optical flow)")
     base = ev.kind
     how = ""
     for suffix, label in (("_micro", "brief"), ("_shift", "held")):
@@ -82,6 +101,9 @@ class _Cand:
     audio_rule: bool
     merged: list[int] = field(default_factory=list)
     span: tuple[float, float] | None = None   # all merged windows, used to keep controls clear
+    flow_hit: bool = False                    # a negative-leaning flow event is in the window
+    channels_no_flow: list[str] = field(default_factory=list)  # channels if flow is ignored
+    flagged_without_flow: bool = False        # set by find_moments
 
     @property
     def n_words(self) -> int:
@@ -163,6 +185,9 @@ def _evaluate(
         if ev.start < w1 and ev.end > w0:
             hits.setdefault(ev.channel, []).append(ev)
     channels = sorted(hits)
+    flow_hit = any(is_flow(e) for e in hits.get("face", []))
+    channels_no_flow = sorted(ch for ch, evs in hits.items()
+                              if any(not is_flow(e) for e in evs))
     score = 0.0
     cues: list[str] = []
     for ch in channels:
@@ -175,10 +200,11 @@ def _evaluate(
         quality = ["audio_only"]
     quality += body_flags
     audio_rule = (not source_has_video) or not face_found
-    return _Cand(u, w0, w1, positive, channels, round(score, 3), cues, quality, audio_rule)
+    return _Cand(u, w0, w1, positive, channels, round(score, 3), cues, quality, audio_rule,
+                 flow_hit=flow_hit, channels_no_flow=channels_no_flow)
 
 
-def _to_moment(c: _Cand, kind: str) -> Moment:
+def _to_moment(c: _Cand, kind: str, use_flow: bool = True) -> Moment:
     limited = any(q.startswith(FACE_QUALITY_PREFIXES) for q in c.quality_flags)
     conf = _confidence(len(c.channels), limited, c.audio_rule) if kind == "flagged" else "low"
     flags = list(c.quality_flags)
@@ -189,6 +215,8 @@ def _to_moment(c: _Cand, kind: str) -> Moment:
         kind=kind,  # type: ignore[arg-type]
         channels=list(c.channels), confidence=conf,  # type: ignore[arg-type]
         score=c.score, cues=list(c.cues), quality_flags=flags,
+        flow={"flow_on": use_flow, "flow_event_in_window": c.flow_hit,
+              "flagged_without_flow": c.flagged_without_flow if kind == "flagged" else False},
     )
 
 
@@ -218,6 +246,9 @@ def _merge(flagged: list[_Cand]) -> list[_Cand]:
             list(best.cues), list(best.quality_flags), best.audio_rule,
             merged=[c.utt.index for c in g],
             span=(min(c.w0 for c in g), max(c.w1 for c in g)),
+            flow_hit=any(c.flow_hit for c in g),
+            channels_no_flow=list(best.channels_no_flow),
+            flagged_without_flow=any(c.flagged_without_flow for c in g),
         ))
     return out
 
@@ -254,6 +285,7 @@ def find_moments(
     counterpart: set[str],
     speaker_face_map: Mapping[str, int] | None = None,
     bodies: Sequence[BodySeries] | None = None,
+    use_flow: bool = True,
 ) -> list[Moment]:
     """Flagged moments plus the same number of random controls, sorted by start time.
 
@@ -271,9 +303,14 @@ def find_moments(
     window, matched on word count. If there are fewer than flagged moments, fewer are returned
     and a warning is logged; the caller counts flagged and control moments.
 
+    `use_flow=False` ignores optical-flow events (kind "flow_..."), so the same call can be
+    scored with and without the flow spotter. Each moment's `flow` records whether flow was on,
+    whether a flow event was in its window, and (flagged only) whether it would have been
+    flagged without flow. That record goes to the sealed key only.
+
     Raises ValueError if a counterpart label has no utterances (a wrong label, usually).
     """
-    evs = list(events)
+    evs = [e for e in events if use_flow or not is_flow(e)]
     spoken = {u.speaker for u in utterances}
     missing = sorted(set(counterpart) - spoken)
     if missing:
@@ -306,6 +343,9 @@ def find_moments(
         need = MIN_CHANNELS_AUDIO if c.audio_rule else MIN_CHANNELS_VIDEO
         return c.positive and len(c.channels) >= need
 
+    for c in cands:
+        need = MIN_CHANNELS_AUDIO if c.audio_rule else MIN_CHANNELS_VIDEO
+        c.flagged_without_flow = c.positive and len(c.channels_no_flow) >= need
     flagged = _merge([c for c in cands if is_mismatch(c)])
     flagged_idx = {i for c in flagged for i in (c.merged or [c.utt.index])}
 
@@ -315,8 +355,8 @@ def find_moments(
     if len(controls) < len(flagged):
         log.warning("only %d control moments for %d flagged: too few agreeing counterpart "
                     "utterances outside the flagged windows", len(controls), len(flagged))
-    moments = [_to_moment(c, "flagged") for c in flagged] + [
-        _to_moment(c, "control") for c in controls
+    moments = [_to_moment(c, "flagged", use_flow) for c in flagged] + [
+        _to_moment(c, "control", use_flow) for c in controls
     ]
     moments.sort(key=lambda m: (m.start, m.kind))
     return moments

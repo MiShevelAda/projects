@@ -25,6 +25,7 @@ at the top of `sixthai/events.py`, `sixthai/fusion.py`, `sixthai/mapping.py` or
 17. Speech guard: mouth AUs (AU12, AU12_asym, AU14, AU15, AU23_24) make no events while the person's jaw moves (1 s rolling SD of jawOpen >= 0.04) or during their own utterances, padded 0.3 s (SPEC silent).
 18. Only AU_KEYS make face events; helper keys (jaw_open, box_cx, box_cy, eye_h, eye_v) never do (SPEC silent; before, they did).
 19. A face detection of 1 or 2 frames with >= 4 empty frames on both sides is dropped (SPEC silent).
+20. Optical-flow events (`sixthai/flowspot.py`, 2026-11-27) count in the face channel (SPEC silent: it names only blendshape AU proxies). Negative-leaning only for brow down or inward (AU4), nose up (AU9) and mouth corner down (AU15). Base threshold z 3.5 on the detrended displacement (blendshape micro events use 3.0), then the same per-call guard as deviation 16 and the speech guard of deviation 17 on the mouth corner and chin regions. See "Optical-flow spotter (2026-11-27)".
 
 ## Changes after review
 
@@ -162,6 +163,203 @@ every 20 s will be read as having a habit, not as diverging.
 - The jaw threshold (0.04) separates talking (1 s SD 0.06 and up on both talking clips) from
   silence (0.025 or below on the others) in this set only.
 - Fusion was not run on any real clip: none has both a transcript and a face.
+
+## Optical-flow spotter (2026-11-27)
+
+`sixthai/flowspot.py`, run 2026-11-27 and 2026-11-28. It reports where and when a small face
+region moved briefly. It never says what a movement means, and nothing below says what anyone
+felt.
+
+**Licence rule.** Written from scratch on standard OpenCV calls (DIS optical flow,
+`cv2.calcOpticalFlowFarneback` for the comparison, `cv2.remap` for injection). The ideas come
+from published spotting methods, cited by name only: the "main directional mean optical flow"
+family and the feature-difference approach to spotting. No code from SoftNet-SpotME,
+AUW-GCN, the MEGC baselines, Micron-BERT or any other spotting repository was cloned, opened
+or copied.
+
+### How it works
+
+1. sixthai.face now keeps 44 mesh points per frame (`FaceSeries.landmarks`, default None, so
+   old caches and the API still load; the engine cache tag went from "1" to "2").
+2. A second decoding pass. For each pair of frames, DIS flow on a crop around the face, scaled
+   down so the eyes are 64 px apart. Head motion is a similarity fit (shift, scale, in-plane
+   rotation) on 8 rigid patches (between the eyes, upper forehead, sides of the face) with one
+   round of outlier rejection. Its prediction is taken away from the mean flow in 8 regions:
+   left and right brow, left and right upper eyelid, nose, left and right mouth corner, chin.
+   Motion is in units of the eye distance (IOD), in the face's own frame.
+3. Per region, the motion is summed into a displacement and a 1.2 s rolling median is taken
+   away. A held change cancels out, so only a movement that goes and comes back remains.
+   Robust z per direction (x across, y along the face), each against its own spread in the
+   call (floor 0.002 IOD). A micro event is z >= 3.5 for at least 2 frames and at most 0.5 s,
+   settling on both sides (the same rule as the blendshape micro events), and at least 0.004
+   IOD. Then the blendshape guard: the threshold rises to 1.092 x the region's own 99.7th
+   percentile when the call is long enough, a 1 s refractory period, and at most 3 per region
+   per minute. Mouth corner and chin regions are silent while the jaw moves or the person
+   speaks. Brow and eyelid regions are silent within 0.1 s of a blink. Every region is silent
+   while the head shifts faster than 1 IOD per second.
+4. Direction is down, up, inward or outward (towards or away from the middle of the face).
+   `negative_leaning` is True only for brow down or inward (AU4), nose up (AU9) and mouth
+   corner down (AU15). Everything else, every eyelid movement and every chin movement is
+   recorded with `negative_leaning` False. Lip press is not read by flow.
+5. Events are channel "face", kind `flow_brow_micro`, `flow_eyelid_micro`, `flow_nose_micro`,
+   `flow_mouth_corner_micro` or `flow_chin_micro`, with region, direction and size in
+   `details`. They are wired into `sixthai.run` phase 2 (cached in `flow.pkl`), so the API
+   worker gets them with no change. Engine setting `FLOW_SPOTTER` (environment, default OFF, see DECISIONS (i));
+   it is part of the manifest, so switching it drops that recording's caches.
+
+### Frame-rate limit
+
+An event needs at least 2 frames. **The shortest movement it can report is 0.08 s at 25 fps
+and 0.067 s at 30 fps, and a 1-frame movement is never reported.** The SPEC's lower bound of
+0.04 s cannot be met at video call rates. The lab datasets these methods were validated on are
+filmed at 100 to 200 fps (CASME II, SAMM); CAS(ME)^2 is 30 fps. A video call gives 25 to 30 at
+best, so the measurements below are the most this can do, not a match for lab numbers.
+
+### Choice of flow method, and speed
+
+Measured on WolfgangLanger (472 frames, 640x360), before any tuning:
+
+| method | ms per frame | brow, median detrended displacement (IOD) | p99 |
+|---|---|---|---|
+| DIS, medium preset | 5.9 | 0.0028 to 0.0036 | 0.028 |
+| Farneback | 10.1 | 0.0070 to 0.0077 | 0.060 to 0.063 |
+
+DIS was chosen: faster and half the noise on the brows. On generated frames both remove head
+shift, rotation and scale to under 0.1 px.
+
+Speed on this 4-CPU machine (`python scripts/real_clip_rates.py --cache DIR` on an empty
+cache), speaker_180s (1280x720, 29.97 fps, 180.2 s): face stage 85.7 s (0.48x), flow stage
+33.1 s (0.18x), **face plus flow 0.66x real time** (target at most 1.0x). WolfgangLanger: 0.47x.
+
+### Tune clip and test clip
+
+**Tuned on WolfgangLanger, tested on speaker_180s.** WolfgangLanger is the expressive clip:
+eyes closed, brows drawn together and a hand over the face for the first 9.5 s, then smiling
+and laughing. It is a poor clip for tuning and the only one besides the test clip that is
+longer than 7 s. The grid (z 3.0 / 3.5 / 4.0, amplitude floor 0.004 / 0.006 / 0.008 IOD,
+detrend 0.8 / 1.2 s, head speed 0.5 / 1.0 IOD/s) was scored on its injected brow recall and on
+the combined face channel of the clean clip. Only z >= 3.5 with detrend 1.2 s and head speed
+1.0 kept the combined channel at the blendshape level (75%) with no flow event in the smiling
+half; z 3.5 was chosen over 4.0 for recall. Settings were frozen before the test clip was
+scored.
+
+After the freeze, the test clip made **no flow event at all**. To find out why, the test clip
+was looked at, so for what follows it is no longer a clean held-out clip: the per-call guard
+raised every region's threshold to z 8 to 19, because a talking face moves its brows and turns
+its head (frames with brow z above 8 had a median yaw speed of 13 degrees per second, against 5
+elsewhere). Two fixes were tried on it and **neither was adopted**: an affine head fit (the
+tails were equal or heavier) and a mask on pose rotation speed (it seemed to work, but only
+because masking a third of the frames left too few for the tail estimate, so the threshold fell
+back to its base). The 6 px amplitude was added to the test clip's injections after this, to
+show where detection starts. No detector setting was changed on the test clip.
+
+### Injected motion on real footage
+
+`python scripts/flow_inject_eval.py CLIP --fps F --mode dense|sparse --seed S --store DIR`,
+then `--report`. The clip is resampled by nearest frame (WolfgangLanger is 23.98 fps, so both
+25 and 30 repeat frames; speaker_180s is native at 30 and resampled to 25). A brow (radius 0.35
+IOD) or mouth corner (0.15 IOD) region is moved down by a known number of px, full shift inside
+the radius, smooth falloff to 1.5 x radius, for a known number of frames, placed from the
+clip's own landmarks. The video is written with libx264 crf 18 to /tmp and deleted after.
+A detector "finds" an injection when an event of that region (flow) or of a brow AU (AU1, AU2,
+AU4) or mouth AU (AU12, AU12_asym, AU14, AU15, AU23_24) (blendshape) overlaps it within 0.1 s.
+"Chance" is the same windows on the same resampled clip without injection: an event lands
+there anyway.
+
+**Dense** mode puts an injection every second (each region every 4 s), far above what the
+per-call guard lets through, so detectors run with that guard off (like the sensitivity table
+in "Results"). Flow keeps its speech, blink and head guards. WolfgangLanger 10 seeds per rate
+(170 injections), speaker_180s 2 seeds per rate (320). Cells hold 14 to 31 injections each,
+so single cells move by 10 points or more between seeds.
+
+Brow region, flow recall / chance / blendshape recall, 1 to 3 px pooled:
+
+| frames (s) at 25 fps | WolfgangLanger (tune) | speaker_180s (test) |
+|---|---|---|
+| 1 (0.04) | 11% / 11% / 17% | 21% / 31% / 48% |
+| 2 (0.08) | 37% / 5% / 63% | 13% / 13% / 47% |
+| 3 (0.12) | 41% / 12% / 47% | 21% / 8% / 33% |
+| 5 (0.20) | 53% / 24% / 29% | 25% / 29% / 50% |
+| 10 (0.40) | 37% / 5% / 37% | 27% / 23% / 62% |
+| 2 or more | **42% / 11%** | **22% / 19%** |
+
+| frames (s) at 30 fps | WolfgangLanger (tune) | speaker_180s (test) |
+|---|---|---|
+| 1 (0.033) | 17% / 11% / 17% | 34% / 31% / 48% |
+| 2 (0.067) | 37% / 5% / 63% | 13% / 7% / 47% |
+| 4 (0.133) | 41% / 12% / 47% | 29% / 25% / 29% |
+| 6 (0.20) | 59% / 24% / 29% | 38% / 33% / 46% |
+| 12 (0.40) | 32% / 5% / 37% | 31% / 19% / 62% |
+| 2 or more | **42% / 11%** | **29% / 22%** |
+
+speaker_180s brow at 6 px (8 or 9 per cell): 25 fps 2f 62% (chance 12%), 3f 50% (0%), 5f 56%
+(11%), 10f 44% (22%), all 2 or more 53% against 12%; 30 fps 50% against 15%. Direction read
+"down" on 93% of found brow injections on WolfgangLanger and 94 to 100% at 6 px on
+speaker_180s; at 1 to 3 px on speaker_180s only 40 to 46%, which is what chance hits look like.
+
+**The blendshape detector's recall equals its own chance line in every cell (within 5 points
+on 15 or more injections).** A local warp barely changes the blendshape scores, so this is
+expected, and it is not evidence that flow is better at catching real expressions. The two
+detectors measure different things and only flow was tested on a movement it can see.
+
+Mouth corners: on WolfgangLanger flow recall equals chance (57% / 55% at 25 fps, 49% / 52% at
+30): the mouth moves all the time while she laughs. On speaker_180s flow finds **none** (0 of
+160 at each rate), because the speech guard silences the mouth while the jaw moves (88% of frames); with
+the speech guard off it finds 7 to 31% against 7 to 21% chance.
+
+**Sparse** mode, the detectors as deployed (one injection per region every 30 s): flow found
+0 of 8 brow injections on WolfgangLanger and 0 of 11 on speaker_180s at each rate, 6 px
+included. On speaker_180s the per-call threshold sits at z 8 to 19, which is about 16 px on the
+brows, so no 1 to 6 px movement can pass. On WolfgangLanger (19.7 s) the budget is 1 event per
+region and it goes to the clip's own larger movements.
+
+### False alarms without injection
+
+"Div" is the share of 5 s windows with a negative-leaning face event, counting windows with a
+face in at least half the frames. Before: blendshape events only. After: blendshape and flow.
+
+| clip | fps | neg/min before | flow neg/min | div before | div after |
+|---|---|---|---|---|---|
+| speaker_180s (test) | 29.97 native | 0.3 | 0.0 (0 flow events) | 6% | **6% (bar met)** |
+| speaker_180s | 25 resampled | 0.3 | 0.0 | 6% | 6% |
+| WolfgangLanger (tune) | 23.98 native | 15.2 | 3.0 (1 mouth corner down) | 75% | 75% |
+| WolfgangLanger | 25 resampled | 15.2 | 9.1 | 75% | 100% |
+| WolfgangLanger | 30 resampled | 15.3 | 6.1 | 75% | 100% |
+
+The short clips (under 7 s) make flow events but none negative-leaning. The resampled
+WolfgangLanger copies are re-encoded and repeat frames; both push its combined channel to 100%
+(4 windows), which is a reminder that the bar has been checked on one talking clip only.
+
+### What it can and cannot catch
+
+- Cannot: anything of 1 frame (0.04 s at 25 fps, 0.033 s at 30), at any size.
+- Cannot, as deployed on a talking face: any brow movement under about 16 px. The per-call
+  guard reads the person's own brow and head movement as the noise floor.
+- Can, with the guard off: a 6 px brow shift of 2 to 12 frames about half the time on a talking
+  face, and a 1 to 3 px shift about 40% of the time on a face that is not talking; 1 to 3 px
+  on a talking face is close to chance.
+- Mouth corner and chin: silent while the person talks, and at chance on a laughing face.
+
+### Still unverified
+
+- No real micro-expression was tested. Injected warps are a known movement of pixels; real
+  skin folds, stretches and changes shading, which flow may read differently.
+- No ground truth about what any movement meant, and no call recording. Two clips, one tune and
+  one test, and the test clip was looked at after the freeze.
+- The guard settings come from the blendshape detector; whether they suit flow is unknown.
+  With them, flow is almost silent on long talking clips.
+- Out-of-plane head turns leak into the regions; no stabilisation tried here removes them.
+- Whether flow events help the blind rating test at all. See below.
+
+### How to judge it
+
+Treat flow as a separate signal, `face_flow`, that the blind rating test compares with and
+without. `find_moments(..., use_flow=True)` is the default; `use_flow=False` drops every flow
+event. Every moment carries `flow = {"flow_on", "flow_event_in_window",
+"flagged_without_flow"}`, written to `sealed/key.json` and the sealed moments only, never to
+the rating sheet or the console. After rating, split the flagged moments by
+`flagged_without_flow`: if the moments that exist only because of flow are rated useful no more
+often than controls, leave `FLOW_SPOTTER` off.
 
 Run with `python scripts/eval_synthetic.py --seeds 20` (about 50 s; results below rerun 2026-11-28 after the calibration). Synthetic data
 only. This shows the code does what the SPEC says. It does not show the SPEC is right, and it

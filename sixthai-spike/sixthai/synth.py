@@ -481,3 +481,86 @@ def make_fusion_scenario(seed: int = 0, n_utt: int = 120, every: int = 6,
         sents[i] = {"text_sentiment": 0.6, "is_agreement_phrase": True}
     return FusionScenario(call.utterances, call.voice, [face1, face2], [body2], sents,
                           {"S1": 0, "S2": 1}, mismatch, consistent)
+
+
+# ---------------------------------------------------------------- frames for the flow spotter
+# Frontal face landmark layout in units of the distance between the eyes (IOD), relative to
+# mesh point 168 (between the eyes), x to the image right (the person's left), y down.
+# Rounded from one frontal frame and made symmetric. Used only to build synthetic frames.
+FACE_TEMPLATE_IOD: dict[int, tuple[float, float]] = {
+    70: (-0.94, -0.22), 63: (-0.86, -0.32), 105: (-0.72, -0.39), 66: (-0.51, -0.39),
+    107: (-0.27, -0.36), 300: (0.94, -0.22), 293: (0.86, -0.32), 334: (0.72, -0.39),
+    296: (0.51, -0.39), 336: (0.27, -0.36),
+    33: (-0.72, 0.05), 160: (-0.62, -0.02), 159: (-0.54, -0.03), 158: (-0.46, -0.02),
+    133: (-0.28, 0.10), 263: (0.72, 0.05), 387: (0.62, -0.02), 386: (0.54, -0.03),
+    385: (0.46, -0.02), 362: (0.28, 0.10),
+    168: (0.0, 0.0), 6: (0.0, 0.15), 197: (0.0, 0.28), 195: (0.0, 0.40), 5: (0.0, 0.53),
+    4: (0.0, 0.68), 129: (-0.32, 0.74), 358: (0.32, 0.74), 48: (-0.28, 0.75),
+    278: (0.28, 0.75),
+    61: (-0.36, 1.25), 291: (0.36, 1.25), 0: (0.0, 1.15), 17: (0.0, 1.39),
+    18: (0.0, 1.53), 200: (0.0, 1.66), 199: (0.0, 1.80), 175: (0.0, 1.91), 152: (0.0, 1.98),
+    10: (0.0, -0.83), 109: (-0.30, -0.82), 338: (0.30, -0.82),
+    127: (-1.08, 0.13), 356: (1.08, 0.13), 234: (-1.08, 0.37), 454: (1.08, 0.37),
+}
+
+
+def template_landmarks(cx: float, cy: float, iod: float, roll_deg: float = 0.0) -> np.ndarray:
+    """(len(FLOW_LANDMARKS), 2) pixel landmarks of a frontal face with point 168 at (cx, cy)."""
+    from sixthai.face import FLOW_LANDMARKS
+
+    a = np.deg2rad(roll_deg)
+    rot = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+    p = np.array([FACE_TEMPLATE_IOD[i] for i in FLOW_LANDMARKS], dtype=float) * iod
+    return (p @ rot.T + (cx, cy)).astype(np.float32)
+
+
+def texture_image(h: int, w: int, rng: np.random.Generator, blur: float = 2.0) -> np.ndarray:
+    """A grey uint8 image of smoothed noise: enough texture for optical flow everywhere."""
+    import cv2
+
+    img = rng.random((h, w)).astype(np.float32)
+    img = cv2.GaussianBlur(img, (0, 0), blur)
+    img = (img - img.min()) / max(float(img.max() - img.min()), 1e-6)
+    return (40 + 175 * img).astype(np.uint8)
+
+
+def similarity_warp(img: np.ndarray, pts: np.ndarray, centre: tuple[float, float], dx: float,
+                    dy: float, scale: float = 1.0, rot_deg: float = 0.0
+                    ) -> tuple[np.ndarray, np.ndarray]:
+    """Move the whole image (a head motion): rotate and scale about `centre`, then shift.
+    Returns the warped image and the landmarks moved the same way."""
+    import cv2
+
+    m = cv2.getRotationMatrix2D(centre, rot_deg, scale)
+    m[:, 2] += (dx, dy)
+    out = cv2.warpAffine(img, m, (img.shape[1], img.shape[0]), flags=cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_REFLECT)
+    p = np.asarray(pts, float) @ m[:, :2].T + m[:, 2]
+    return out, p.astype(np.float32)
+
+
+def shift_region(img: np.ndarray, centre: tuple[float, float], radius: float, dx: float,
+                 dy: float) -> np.ndarray:
+    """Move the content around `centre` by (dx, dy) px: the full shift within `radius`, a
+    smooth cosine falloff to nothing at 1.5 x radius, the rest of the image untouched. This is
+    how the evaluation injects a known micro-motion into real frames: the whole region moves,
+    as skin over a brow does, instead of one point."""
+    import cv2
+
+    if dx == 0 and dy == 0:
+        return img
+    h, w = img.shape[:2]
+    half = int(np.ceil(1.5 * radius)) + 2
+    x0, x1 = max(0, int(centre[0]) - half), min(w, int(centre[0]) + half + 1)
+    y0, y1 = max(0, int(centre[1]) - half), min(h, int(centre[1]) + half + 1)
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return img
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    r = np.hypot(xx - centre[0], yy - centre[1]) / max(radius, 0.5)
+    g = np.where(r <= 1.0, 1.0, 0.5 + 0.5 * np.cos(np.pi * np.clip((r - 1.0) / 0.5, 0.0, 1.0)))
+    g = g.astype(np.float32)
+    mx = (xx - dx * g).astype(np.float32)
+    my = (yy - dy * g).astype(np.float32)
+    out = img.copy()
+    out[y0:y1, x0:x1] = cv2.remap(img, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+    return out

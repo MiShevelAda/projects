@@ -221,3 +221,16 @@ def test_single_flagged_vs_control_differ_only_in_text(tmp_path: Path) -> None:
         assert not any(w in low for w in ("flagged", "control", "cue", "confidence", "channel"))
     key = keymap(tmp_path / "flagged" / "sealed" / "key.json")
     assert key["m01"]["cues"] and key["m01"]["confidence"] == "medium"
+
+
+def test_flow_record_goes_to_the_sealed_key_only(tmp_path: Path) -> None:
+    ms = [mk(i, "flagged") for i in range(1, 4)] + [mk(i, "control") for i in range(4, 7)]
+    for m in ms:
+        m.flow = {"flow_on": True, "flow_event_in_window": m.kind == "flagged",
+                  "flagged_without_flow": False}
+    h, k = report.build_rating_sheet(ms, UTTS, tmp_path, seed=3)
+    assert "flow" not in h.read_text().lower()
+    km = keymap(k)
+    assert all(v["flow"]["flow_on"] is True for v in km.values())
+    assert sorted(v["flow"]["flow_event_in_window"] for v in km.values()) == [False] * 3 + [
+        True] * 3

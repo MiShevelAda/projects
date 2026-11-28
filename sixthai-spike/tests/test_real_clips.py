@@ -90,3 +90,65 @@ def test_speaker_clip_face_channel_meets_target():
     frac = face_divergence_fraction(ev, "S2", duration, face=f)
     assert frac is not None and frac <= TARGET
     assert face_divergence_fraction(ev, "S2", duration) <= TARGET
+
+
+# ---------------------------------------------------------------- optical-flow spotter
+@cache
+def flows_of(name: str):
+    from sixthai.flowspot import analyse_flow
+
+    return analyse_flow(str(clip(name)), faces_of(name))
+
+
+def test_speaker_clip_combined_face_channel_meets_target():
+    """The face channel as the engine builds it (blendshape plus flow events) must stay at or
+    under the working bar on the talking clip, which was the held-out clip for the flow
+    settings (docs/EVAL.md, "Optical-flow spotter")."""
+    from sixthai.flowspot import detect_flow_events
+
+    faces = faces_of("speaker_180s_720p_noaudio.mp4")
+    f = main_face(faces)
+    assert f.landmarks is not None
+    smap = {"S2": f.face_id}
+    ev = detect_face_events(faces, smap) + detect_flow_events(
+        flows_of("speaker_180s_720p_noaudio.mp4"), faces, smap)
+    duration = float(f.t[-1])
+    frac = face_divergence_fraction(ev, "S2", duration, face=f)
+    assert frac is not None and frac <= TARGET
+
+
+def test_wolfgang_injected_brow_shift_is_found_in_the_still_half():
+    """A known 6 px, 0.2 s downward shift of the left brow region, put into the decoded frames
+    of the smiling half (no re-encoding), is found as a downward brow event. This checks the
+    measurement on real skin texture; it says nothing about real expressions."""
+    import cv2
+
+    from sixthai import flowspot as F
+    from sixthai.synth import shift_region
+
+    name = "WolfgangLanger_Pexels.mp4"
+    faces = faces_of(name)
+    f = main_face(faces)
+    cap = cv2.VideoCapture(str(clip(name)))
+    frames = []
+    while True:
+        ok, fr = cap.read()
+        if not ok:
+            break
+        frames.append(fr)
+    cap.release()
+    nf = round(0.2 * f.fps)
+    starts = [round(s * f.fps) for s in (11.0, 13.0, 15.0, 17.0)]
+    for s in starts:
+        for i in range(s, s + nf):
+            lm = f.landmarks[i]
+            iod, roll = F.iod_and_roll(lm)
+            c = F._pts(lm, F.ROI_POINTS["brow_l"][0]).mean(0)
+            frames[i] = shift_region(frames[i], (float(c[0]), float(c[1])), 0.35 * iod,
+                                     -np.sin(roll) * 6.0, np.cos(roll) * 6.0)
+    flows = F.flow_from_frames(frames, faces)
+    ev = [e for e in F.detect_flow_events(flows, faces, {"S2": f.face_id}, guard=False)
+          if e.details["roi"] == "brow_l"]
+    found = [s for s in starts if any(e.start <= f.t[s + nf] + 0.1 and e.end >= f.t[s] - 0.1
+                                      and e.details["direction"] == "down" for e in ev)]
+    assert len(found) >= 3, len(found)

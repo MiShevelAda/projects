@@ -46,6 +46,10 @@ class FaceSeries:
     yaw: np.ndarray
     pitch: np.ndarray
     roll: np.ndarray
+    # (n, len(face.FLOW_LANDMARKS), 2) pixel x, y of the landmarks the optical-flow spotter
+    # needs (sixthai.flowspot), float32, NaN where no face. None on series made before
+    # 2026-11-27 or without a video; the flow spotter then makes no events for this face.
+    landmarks: np.ndarray | None = None
 
 @dataclass
 class BodySeries:
@@ -81,3 +85,7 @@ class Moment:
     score: float
     cues: list[str] = field(default_factory=list)   # plain-language observed movements, never emotions
     quality_flags: list[str] = field(default_factory=list)
+    # Whether the optical-flow spotter took part, for the blind comparison with and without it.
+    # Keys: "flow_on", "flow_event_in_window", "flagged_without_flow". Written only to the
+    # sealed key and moments, never to the rating sheet.
+    flow: dict = field(default_factory=dict)

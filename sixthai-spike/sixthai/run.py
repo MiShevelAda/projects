@@ -36,9 +36,11 @@ def _utt_from_dict(d: dict[str, Any]) -> Utterance:
     return Utterance(**{**d, "words": [Word(**w) for w in d.get("words", [])]})
 
 
-CODE_VERSION_TAG = "1"
+# "2" (2026-11-27): FaceSeries carries landmarks for the optical-flow spotter, flow.pkl added.
+CODE_VERSION_TAG = "2"
 CACHE_FILES = ("audio.wav", "probe.json", "utterances.json", "voice.json", "faces.pkl",
-               "body.pkl", "mapping.json", "events.json", "text_layer.json", "rating_sheet.html")
+               "body.pkl", "flow.pkl", "mapping.json", "events.json", "text_layer.json",
+               "rating_sheet.html")
 
 
 class RunError(Exception):
@@ -162,10 +164,17 @@ def _whisper_lang(lang: str) -> str | None:
     return None if lang in ("auto", "", None) else lang
 
 
+def flow_spotter_on() -> bool:
+    """The FLOW_SPOTTER engine setting (environment variable, default off). It is part of the
+    manifest, so switching it drops the cached results."""
+    return bool(_mod("flowspot").flow_enabled())
+
+
 def _manifest(src: Path, counterpart: str | None, lang: str, model_size: str,
               seed: int) -> dict[str, Any]:
     return {"input_sha256": file_sha256(src), "counterpart": counterpart, "lang": lang,
-            "model_size": model_size, "seed": seed, "code_version": code_version()}
+            "model_size": model_size, "seed": seed, "code_version": code_version(),
+            "flow_spotter": flow_spotter_on()}
 
 
 def speaker_samples(utts: list[Utterance]) -> list[dict[str, Any]]:
@@ -246,10 +255,15 @@ def run_phase2(src: Path, out: Path, counterpart: str, lang: str = "en",
 
     faces: list[FaceSeries] = []
     bodies: list[BodySeries] = []
+    flows: list[Any] = []
     mapping: dict[str, Any] = {}
+    use_flow = flow_spotter_on()
     if has_video:
         hook("reading_face", 0.55)
         faces = cached_pickle(out / "faces.pkl", lambda: _mod("face").analyse_faces(str(src)))
+        if use_flow:
+            flows = cached_pickle(out / "flow.pkl",
+                                  lambda: _mod("flowspot").analyse_flow(str(src), faces))
         bodies = cached_pickle(out / "body.pkl",
                                lambda: _mod("body").analyse_body(str(src), faces))
         mapping = cached(out / "mapping.json",
@@ -263,6 +277,9 @@ def run_phase2(src: Path, out: Path, counterpart: str, lang: str = "en",
         evs += events_mod.detect_voice_events(voice, utts, duration)
         if has_video:
             evs += events_mod.detect_face_events(faces, spk_face, duration, utterances=utts)
+            if use_flow:
+                evs += _mod("flowspot").detect_flow_events(flows, faces, spk_face, duration,
+                                                           utterances=utts)
             evs += events_mod.detect_body_events(bodies, spk_face, duration)
         return evs
 
@@ -279,7 +296,8 @@ def run_phase2(src: Path, out: Path, counterpart: str, lang: str = "en",
         sealed / "moments.json",
         lambda: _mod("fusion").find_moments(
             utts, sentiments, events, faces, has_video, seed,
-            counterpart={counterpart}, speaker_face_map=spk_face, bodies=bodies),
+            counterpart={counterpart}, speaker_face_map=spk_face, bodies=bodies,
+            use_flow=use_flow),
         _asdict_list, lambda d: [Moment(**x) for x in d])
 
     hook("writing_debrief", 0.85)

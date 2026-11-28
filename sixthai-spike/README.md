@@ -98,11 +98,21 @@ Do not open the `sealed/` folder before you finish rating.
 ## Layout
 
 `sixthai/llm.py` text layer and debrief. `sixthai/report.py` blind sheet and scorer.
-`sixthai/run.py` the command. Other modules (speech, voice, face, body, mapping, events,
-fusion) are separate. Rules and thresholds are in `docs/SPEC.md`.
+`sixthai/run.py` the command. Other modules (speech, voice, face, flowspot, body, mapping,
+events, fusion) are separate. Rules and thresholds are in `docs/SPEC.md`.
 `scripts/eval_synthetic.py` checks the detectors on synthetic data; `scripts/real_clip_rates.py`
-prints face event rates on the private clips in `fixtures/private/real/` (numbers only). Where
-the code departs from the SPEC, and why, is in `docs/EVAL.md`.
+prints face event rates on the private clips in `fixtures/private/real/` (numbers only);
+`scripts/flow_inject_eval.py` moves a face region by a known amount in a private clip and
+measures what each detector finds. Where the code departs from the SPEC, and why, is in
+`docs/EVAL.md`.
+
+`sixthai/flowspot.py` is the optical-flow spotter: it measures where and when a small face
+region (a brow, an eyelid, the nose, a mouth corner, the chin) moved briefly, as face channel
+events named `flow_..._micro`. It never says what a movement means. It is OFF by default (the
+evidence is weak, see `docs/DECISIONS.md` (i)); set `FLOW_SPOTTER=1` to turn it on for an
+experiment (this drops the cached results of that recording). At 25 to 30
+frames per second it cannot see a movement shorter than 2 frames (0.08 s at 25 fps), and it
+misses most under 0.12 s. Its numbers and limits are in `docs/EVAL.md`, "Optical-flow spotter".
 
 A video without a sound track stops with "This file has no sound track. SixthAI needs the audio
 of the call."

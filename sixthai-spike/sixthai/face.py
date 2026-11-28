@@ -4,6 +4,8 @@ Movement only. Nothing here names an emotion. Extra keys in FaceSeries.au beyond
 movement, used by mapping.py and by the speech guard in events.py), `box_cx`, `box_cy` (normalised
 box centre 0..1, used by body.py) and `eye_h`, `eye_v` (signed eye direction, used for gaze_away).
 None of the extra keys is an action unit, and events.py never makes events from them.
+FaceSeries.landmarks keeps the pixel positions of the FLOW_LANDMARKS mesh points per frame, for
+the optical-flow spotter (sixthai.flowspot).
 """
 from __future__ import annotations
 
@@ -24,6 +26,21 @@ MODEL_URL = (
 MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "face_landmarker.task"
 
 EXTRA_KEYS = ["jaw_open", "box_cx", "box_cy", "eye_h", "eye_v"]
+
+# MediaPipe face mesh indices kept per frame for the optical-flow spotter (FaceSeries.landmarks).
+# Checked on a frontal frame: the *_l points sit on the person's left (image right).
+FLOW_LANDMARKS: tuple[int, ...] = (
+    70, 63, 105, 66, 107,            # right brow (person's right)
+    300, 293, 334, 296, 336,         # left brow
+    33, 160, 159, 158, 133,          # right upper eyelid, outer to inner corner
+    263, 387, 386, 385, 362,         # left upper eyelid
+    168, 6, 197, 195, 5, 4,          # nose bridge to tip
+    129, 358, 48, 278,               # nose wings
+    61, 291, 0, 17,                  # mouth corners (right, left), upper and lower lip
+    18, 200, 199, 175, 152,          # chin
+    10, 109, 338,                    # upper forehead
+    127, 356, 234, 454,              # sides of the face at eye level and below
+)
 
 # gaze_away (real clip calibration 2026-11-27, docs/EVAL.md). On real clips eyeLookDown rises with
 # every blink (both reach about 0.9 at the 95th percentile), so a frame with eyeBlink above
@@ -426,6 +443,9 @@ def analyse_faces(video_path: str, max_faces: int = 4) -> list[FaceSeries]:
                 scores = {c.category_name: c.score for c in res.face_blendshapes[k]}
                 mats = res.facial_transformation_matrixes
                 row[fid] = face_row(scores, mats[k] if mats else None, boxes[k], w, h)
+                pts = res.face_landmarks[k]
+                row[fid]["lm"] = np.array([(pts[j].x * w, pts[j].y * h) for j in FLOW_LANDMARKS],
+                                          dtype=np.float32)
             rows.append(row)
             idx += 1
     cap.release()
@@ -457,6 +477,9 @@ def build_series(
         box_h = np.full(n, np.nan)
         conf = np.zeros(n)
         yaw, pitch, roll = (np.full(n, np.nan) for _ in range(3))
+        lms: np.ndarray | None = None
+        if any("lm" in r[fid] for r in rows if fid in r):
+            lms = np.full((n, len(FLOW_LANDMARKS), 2), np.nan, dtype=np.float32)
         for i, r in enumerate(rows):
             d = r.get(fid)
             if d is None:
@@ -466,7 +489,9 @@ def build_series(
             box_h[i] = d["box_h"]
             conf[i] = 1.0  # the landmarker gives no per-face score; 1.0 means detected
             yaw[i], pitch[i], roll[i] = d["pose"]
+            if lms is not None and "lm" in d:
+                lms[i] = d["lm"]
         if np.isfinite(au["eye_h"]).any():
             au["gaze_away"] = relative_gaze(au["eye_h"], au["eye_v"], yaw, pitch)
-        out.append(FaceSeries(len(out), t, fps, au, box_h, conf, yaw, pitch, roll))
+        out.append(FaceSeries(len(out), t, fps, au, box_h, conf, yaw, pitch, roll, lms))
     return out
