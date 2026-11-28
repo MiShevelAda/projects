@@ -33,6 +33,7 @@ const CASES: [string, () => void, string][] = [
   ['413 media_too_long', () => uploadFile.mockRejectedValue(new ApiError(413, 'media_too_long')), en.upload.errors.media_too_long],
   ['413 resolution_too_large', () => uploadFile.mockRejectedValue(new ApiError(413, 'resolution_too_large')), en.upload.errors.resolution_too_large],
   ['413 upload_too_large', () => uploadFile.mockRejectedValue(new ApiError(413, 'upload_too_large')), en.upload.errors.too_large],
+  ['415 no_audio', () => uploadFile.mockRejectedValue(new ApiError(415, 'no_audio')), en.upload.errors.no_audio],
   ['415 unsupported_media', () => uploadFile.mockRejectedValue(new ApiError(415, 'unsupported_media')), en.upload.errors.not_media],
   ['429 too_many_jobs on process', () => processCall.mockRejectedValue(new ApiError(429, 'too_many_jobs')), en.upload.errors.too_many_jobs],
   ['429 daily_limit', () => createCall.mockRejectedValue(new ApiError(429, 'daily_limit')), en.upload.errors.daily_limit],
@@ -68,7 +69,7 @@ describe('upload error messages', () => {
   it('the new messages are distinct and the minute hint is on 415 and too_many_jobs', () => {
     for (const d of [en, de]) {
       const e = d.upload.errors;
-      const msgs = [e.too_large, e.quota_exceeded, e.media_too_long, e.resolution_too_large, e.not_media, e.too_many_jobs];
+      const msgs = [e.too_large, e.quota_exceeded, e.media_too_long, e.resolution_too_large, e.not_media, e.no_audio, e.too_many_jobs];
       expect(new Set(msgs).size).toBe(msgs.length);
       expect(e.not_media).toMatch(/minute/i);
       expect(e.too_many_jobs).toMatch(/minute/i);

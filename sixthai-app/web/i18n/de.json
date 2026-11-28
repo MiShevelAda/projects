@@ -122,7 +122,8 @@
       "quota_exceeded": "Dein Speicherplatz ist voll. Lösche ältere Gespräche und lade die Datei dann noch einmal hoch.",
       "media_too_long": "Diese Aufnahme ist länger als 2 Stunden. Kürze sie und lade sie noch einmal hoch.",
       "resolution_too_large": "Das Videobild ist breiter oder höher als 4096 Pixel. Exportiere es mit einer niedrigeren Auflösung und lade es noch einmal hoch.",
-      "not_media": "Wir konnten diese Datei nicht als Audio oder Video lesen. Prüfe die Datei und versuche es in einer Minute noch einmal."
+      "not_media": "Wir konnten diese Datei nicht als Audio oder Video lesen. Prüfe die Datei und versuche es in einer Minute noch einmal.",
+      "no_audio": "Diese Datei hat keine Tonspur. SixthAI braucht den Ton des Gesprächs. Exportiere oder nimm das Gespräch noch einmal mit Ton auf und lade es dann hoch."
     }
   },
   "call": {

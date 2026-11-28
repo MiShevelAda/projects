@@ -68,7 +68,10 @@ export function UploadForm() {
         if (e.detail === 'resolution_too_large') return t('upload.errors.resolution_too_large');
         return t('upload.errors.too_large');
       }
-      if (e.status === 415) return t('upload.errors.not_media');
+      if (e.status === 415) {
+        if (e.detail === 'no_audio') return t('upload.errors.no_audio');
+        return t('upload.errors.not_media');
+      }
     }
     return t('upload.errors.generic');
   }

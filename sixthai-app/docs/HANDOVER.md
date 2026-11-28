@@ -11,7 +11,8 @@ Plain status for the owner and for the next session. Everything is on the branch
 - Beta evaluation mode: flagged moments are mixed with matched random moments. The server sends nothing that tells them apart until every moment is rated.
 
 ## What has NOT been run or verified
-- Video: face, body, clips and Range streaming have never run on a real face video (no video could be downloaded; Wikimedia returned 429).
+- Video, partly: the face and body analysis has now run on real clips (a 3 minute 720p speaker clip, a 20 s clip of a smiling person, short test clips). It found faces in 89 to 100 percent of frames and ran at about 2x real time on 4 CPUs (a 30 minute call needs roughly 15 minutes for the face stage). It has NOT run on a two-person conversation, a real call, or with speech and a face together, so mouth-to-voice speaker matching, body signals on real calls, clip cutting and Range streaming are still untested.
+- Face detector calibration: on the first real clips the detector fired 30 to 82 negative-leaning events per minute on people who were just smiling or talking, which would make the face channel useless. After calibration (see sixthai-spike/docs/EVAL.md, 'Real clip calibration') the speaker clip dropped to 0.3 per minute, but the expressive smiling clip is still at 15 per minute, above the working bar of 25 percent of windows. The bar is a working target, not a validated one. The model's cheek-raise output is always zero on real faces, so that cue now uses eye narrowing as a stand-in (an untested proxy).
 - The real Anthropic text layer: it runs in a labelled demo mode until `ANTHROPIC_API_KEY` is set.
 - pyannote speaker labels: needs `HF_TOKEN`. Without it, speaker split is approximate (12 of 24 turns wrong-sided in one test).
 - Docker images, Caddy, Postgres, Redis worker, backups, the 15 s delete wait, password change against the real API.

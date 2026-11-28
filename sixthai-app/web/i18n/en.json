@@ -122,7 +122,8 @@
       "quota_exceeded": "Your storage space is full. Delete older calls, then upload again.",
       "media_too_long": "This recording is longer than 2 hours. Cut it shorter and upload it again.",
       "resolution_too_large": "The video frame is larger than 4096 pixels wide or high. Export it at a lower resolution and upload it again.",
-      "not_media": "We could not read this file as audio or video. Check the file, then try again in a minute."
+      "not_media": "We could not read this file as audio or video. Check the file, then try again in a minute.",
+      "no_audio": "This file has no sound track. SixthAI needs the audio of the call. Export or record the call again with sound, then upload it."
     }
   },
   "call": {
