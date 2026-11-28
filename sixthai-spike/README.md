@@ -100,3 +100,9 @@ Do not open the `sealed/` folder before you finish rating.
 `sixthai/llm.py` text layer and debrief. `sixthai/report.py` blind sheet and scorer.
 `sixthai/run.py` the command. Other modules (speech, voice, face, body, mapping, events,
 fusion) are separate. Rules and thresholds are in `docs/SPEC.md`.
+`scripts/eval_synthetic.py` checks the detectors on synthetic data; `scripts/real_clip_rates.py`
+prints face event rates on the private clips in `fixtures/private/real/` (numbers only). Where
+the code departs from the SPEC, and why, is in `docs/EVAL.md`.
+
+A video without a sound track stops with "This file has no sound track. SixthAI needs the audio
+of the call."

@@ -1,7 +1,9 @@
 """Face analysis: MediaPipe Face Landmarker over every frame, stable face ids, AU proxies.
 
 Movement only. Nothing here names an emotion. Extra keys in FaceSeries.au beyond AU_KEYS: `jaw_open` (mouth
-movement, used by mapping.py) and `box_cx`, `box_cy` (normalised box centre 0..1, used by body.py).
+movement, used by mapping.py and by the speech guard in events.py), `box_cx`, `box_cy` (normalised
+box centre 0..1, used by body.py) and `eye_h`, `eye_v` (signed eye direction, used for gaze_away).
+None of the extra keys is an action unit, and events.py never makes events from them.
 """
 from __future__ import annotations
 
@@ -21,7 +23,22 @@ MODEL_URL = (
 )
 MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "face_landmarker.task"
 
-EXTRA_KEYS = ["jaw_open", "box_cx", "box_cy"]
+EXTRA_KEYS = ["jaw_open", "box_cx", "box_cy", "eye_h", "eye_v"]
+
+# gaze_away (real clip calibration 2026-11-27, docs/EVAL.md). On real clips eyeLookDown rises with
+# every blink (both reach about 0.9 at the 95th percentile), so a frame with eyeBlink above
+# BLINK_MAX gives no vertical eye reading. Head yaw and pitch count only beyond a deadband
+# around the person's own median pose over the call, so a camera above or beside the face is
+# not read as looking away.
+BLINK_MAX = 0.5
+HEAD_DEADBAND_DEG = 5.0
+HEAD_FULL_DEG = 30.0      # a head turn this far beyond the deadband scores 1.0
+
+# A detection of at most BLIP_MAX_FRAMES frames with at least BLIP_GAP_FRAMES undetected
+# frames on both sides is dropped. On noface_face.mov the landmarker found a "face" for one
+# frame in blurred title text, 5 frames before the real face appeared.
+BLIP_MAX_FRAMES = 2
+BLIP_GAP_FRAMES = 4
 
 Box = tuple[float, float, float, float]  # x0, y0, x1, y1 in px
 
@@ -41,24 +58,36 @@ def _mean(s: dict[str, float], *names: str) -> float:
 def blendshapes_to_au(scores: dict[str, float]) -> dict[str, float]:
     """Map MediaPipe blendshape scores to AU proxies (see docs/SPEC.md).
 
-    `gaze_away` here is the eye-only part (horizontal eye direction); head yaw and pitch
-    are added in analyse_faces. `jaw_open` is an extra key used for speaker mapping.
+    AU6 is max(mean cheekSquint, mean eyeSquint). On every real clip tested (seven clips, five
+    people) cheekSquintLeft/Right were exactly 0.000 on every frame, even in broad smiles, so the
+    SPEC proxy was dead and every smile read as "AU12 without AU6". eyeSquint does move with
+    smiles (median 0.37 on the smiling clip). This is an UNTESTED proxy: eyeSquint is also the
+    AU7 proxy, so AU6 and AU7 now share one signal and cannot be told apart.
+
+    `gaze_away` here is the eye-only part on an absolute scale; build_series replaces it with
+    the call-relative version (relative_gaze). `eye_h` and `eye_v` are the signed eye
+    directions it uses (eye_v is NaN while the eyes are closed). `jaw_open` is for speaker
+    mapping and the speech guard.
     """
     left = scores.get("mouthSmileLeft", 0.0)
     right = scores.get("mouthSmileRight", 0.0)
-    # Eyes looking to the same side: (outL + inR) vs (outR + inL), absolute difference.
-    side = (scores.get("eyeLookOutLeft", 0.0) + scores.get("eyeLookInRight", 0.0)) - (
-        scores.get("eyeLookOutRight", 0.0) + scores.get("eyeLookInLeft", 0.0)
-    )
+    # Eyes looking to the same side: (outL + inR) vs (outR + inL).
+    side = ((scores.get("eyeLookOutLeft", 0.0) + scores.get("eyeLookInRight", 0.0)) - (
+        scores.get("eyeLookOutRight", 0.0) + scores.get("eyeLookInLeft", 0.0))) / 2.0
+    blink = _mean(scores, "eyeBlinkLeft", "eyeBlinkRight")
     vertical = (
         scores.get("eyeLookUpLeft", 0.0) + scores.get("eyeLookUpRight", 0.0)
         - scores.get("eyeLookDownLeft", 0.0) - scores.get("eyeLookDownRight", 0.0)
-    )
+    ) / 2.0
+    if blink > BLINK_MAX:
+        vertical = math.nan
+    v = 0.0 if math.isnan(vertical) else vertical
     return {
         "AU1": float(scores.get("browInnerUp", 0.0)),
         "AU2": _mean(scores, "browOuterUpLeft", "browOuterUpRight"),
         "AU4": _mean(scores, "browDownLeft", "browDownRight"),
-        "AU6": _mean(scores, "cheekSquintLeft", "cheekSquintRight"),
+        "AU6": max(_mean(scores, "cheekSquintLeft", "cheekSquintRight"),
+                   _mean(scores, "eyeSquintLeft", "eyeSquintRight")),
         "AU7": _mean(scores, "eyeSquintLeft", "eyeSquintRight"),
         "AU9": _mean(scores, "noseSneerLeft", "noseSneerRight"),
         "AU12": (left + right) / 2.0,
@@ -67,9 +96,43 @@ def blendshapes_to_au(scores: dict[str, float]) -> dict[str, float]:
         "AU15": _mean(scores, "mouthFrownLeft", "mouthFrownRight"),
         "AU23_24": _mean(scores, "mouthPressLeft", "mouthPressRight")
         + scores.get("mouthRollLower", 0.0) / 2.0,
-        "gaze_away": float(math.hypot(side / 2.0, vertical / 2.0)),
+        "gaze_away": float(min(1.0, math.hypot(side, v))),
         "jaw_open": float(scores.get("jawOpen", 0.0)),
+        "eye_h": float(side),
+        "eye_v": float(vertical),
     }
+
+
+def relative_gaze(
+    eye_h: np.ndarray, eye_v: np.ndarray, yaw: np.ndarray, pitch: np.ndarray
+) -> np.ndarray:
+    """gaze_away on a 0..1 scale, relative to where this person usually looks in this call.
+
+    Eye part: distance of (eye_h, eye_v) from the person's own median, capped at 1 (eye_v NaN,
+    a blink, counts as no vertical change). Head part: yaw and pitch beyond HEAD_DEADBAND_DEG
+    of the person's own median pose, scaled so HEAD_FULL_DEG beyond the deadband is 1. The
+    result is the larger of the two. NaN where the face is absent. 0 means "where this person
+    usually looks", not "at the camera": a person who looks away all call reads 0.
+    """
+    eh = np.asarray(eye_h, dtype=float)
+    ev = np.asarray(eye_v, dtype=float)
+    present = np.isfinite(eh)
+    out = np.full(eh.shape, np.nan)
+    if not present.any():
+        return out
+
+    def dev(x: np.ndarray) -> np.ndarray:
+        x = np.asarray(x, dtype=float)
+        ok = np.isfinite(x)
+        if not ok.any():
+            return np.zeros(x.shape)
+        return np.where(ok, x - float(np.median(x[ok])), 0.0)
+
+    eye = np.minimum(1.0, np.hypot(dev(eh), dev(ev)))
+    head_dev = [np.maximum(0.0, np.abs(dev(a)) - HEAD_DEADBAND_DEG) for a in (yaw, pitch)]
+    head = np.minimum(1.0, np.hypot(*head_dev) / HEAD_FULL_DEG)
+    out[present] = np.maximum(eye, head)[present]
+    return out
 
 
 def _fold90(deg: float) -> float:
@@ -273,6 +336,49 @@ def merge_tracks(rows: list[dict[int, dict]]) -> list[dict[int, dict]]:
     return [{relabel[fid]: d for fid, d in r.items()} for r in rows]
 
 
+def face_row(scores: dict[str, float], matrix: np.ndarray | None, box: Box, w: int, h: int
+             ) -> dict:
+    """One face in one frame: AU proxies, box height and head pose, as build_series expects."""
+    au = blendshapes_to_au(scores)
+    yaw, pitch, roll = (math.nan,) * 3
+    if matrix is not None:
+        yaw, pitch, roll = head_pose_from_matrix(np.asarray(matrix))
+    au["box_cx"] = (box[0] + box[2]) / 2.0 / w
+    au["box_cy"] = (box[1] + box[3]) / 2.0 / h
+    return {"au": au, "box_h": box[3] - box[1], "pose": (yaw, pitch, roll)}
+
+
+def drop_blips(rows: list[dict[int, dict]]) -> list[dict[int, dict]]:
+    """Remove isolated detections of at most BLIP_MAX_FRAMES frames (see the constant)."""
+    n = len(rows)
+    frames: dict[int, list[int]] = {}
+    for i, r in enumerate(rows):
+        for fid in r:
+            frames.setdefault(fid, []).append(i)
+    drop: set[tuple[int, int]] = set()
+    for fid, idx in frames.items():
+        runs: list[list[int]] = []
+        for i in idx:
+            if runs and i == runs[-1][-1] + 1:
+                runs[-1].append(i)
+            else:
+                runs.append([i])
+        for k, run in enumerate(runs):
+            if len(run) > BLIP_MAX_FRAMES:
+                continue
+            gap_before = run[0] - (runs[k - 1][-1] if k > 0 else -1) - 1
+            gap_after = (runs[k + 1][0] if k + 1 < len(runs) else n) - run[-1] - 1
+            if k == 0:
+                gap_before = max(gap_before, BLIP_GAP_FRAMES)
+            if k + 1 == len(runs):
+                gap_after = max(gap_after, BLIP_GAP_FRAMES)
+            if gap_before >= BLIP_GAP_FRAMES and gap_after >= BLIP_GAP_FRAMES:
+                drop.update((fid, i) for i in run)
+    if not drop:
+        return rows
+    return [{fid: d for fid, d in r.items() if (fid, i) not in drop} for i, r in enumerate(rows)]
+
+
 def analyse_faces(video_path: str, max_faces: int = 4) -> list[FaceSeries]:
     """Process every frame at native fps. NaN where a face is absent."""
     import mediapipe as mp
@@ -318,14 +424,8 @@ def analyse_faces(video_path: str, max_faces: int = 4) -> list[FaceSeries]:
             row: dict[int, dict] = {}
             for k, fid in enumerate(ids):
                 scores = {c.category_name: c.score for c in res.face_blendshapes[k]}
-                au = blendshapes_to_au(scores)
-                yaw, pitch, roll = (math.nan,) * 3
-                if res.facial_transformation_matrixes:
-                    yaw, pitch, roll = head_pose_from_matrix(res.facial_transformation_matrixes[k])
-                    au["gaze_away"] += (abs(yaw) + abs(pitch)) / 30.0
-                au["box_cx"] = (boxes[k][0] + boxes[k][2]) / 2.0 / w
-                au["box_cy"] = (boxes[k][1] + boxes[k][3]) / 2.0 / h
-                row[fid] = {"au": au, "box_h": boxes[k][3] - boxes[k][1], "pose": (yaw, pitch, roll)}
+                mats = res.facial_transformation_matrixes
+                row[fid] = face_row(scores, mats[k] if mats else None, boxes[k], w, h)
             rows.append(row)
             idx += 1
     cap.release()
@@ -338,7 +438,10 @@ def build_series(
     times: np.ndarray | None = None, merge: bool = True,
 ) -> list[FaceSeries]:
     """One FaceSeries per face. `times` are the real frame times (default index / fps).
-    With `merge`, tracks split by a long look-away are joined first (merge_tracks)."""
+    Isolated one or two frame detections are dropped first (drop_blips). With `merge`, tracks
+    split by a long look-away are joined (merge_tracks). When the rows carry eye_h / eye_v,
+    gaze_away is recomputed relative to the person's own median gaze and pose (relative_gaze)."""
+    rows = drop_blips(rows)
     if merge:
         rows = merge_tracks(rows)
     n = len(rows)
@@ -363,5 +466,7 @@ def build_series(
             box_h[i] = d["box_h"]
             conf[i] = 1.0  # the landmarker gives no per-face score; 1.0 means detected
             yaw[i], pitch[i], roll[i] = d["pose"]
+        if np.isfinite(au["eye_h"]).any():
+            au["gaze_away"] = relative_gaze(au["eye_h"], au["eye_v"], yaw, pitch)
         out.append(FaceSeries(len(out), t, fps, au, box_h, conf, yaw, pitch, roll))
     return out

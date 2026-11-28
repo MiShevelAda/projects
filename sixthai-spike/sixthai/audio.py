@@ -14,6 +14,16 @@ def _run(cmd: list[str]) -> str:
     return res.stdout
 
 
+NO_AUDIO_MESSAGE = "This file has no sound track. SixthAI needs the audio of the call."
+
+
+class NoAudioTrackError(ValueError):
+    """The media file has no audio stream, so there is nothing to transcribe."""
+
+    def __init__(self, message: str = NO_AUDIO_MESSAGE):
+        super().__init__(message)
+
+
 def _duration(path: str) -> float:
     out = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
                 "-of", "json", path])
@@ -24,9 +34,14 @@ def _duration(path: str) -> float:
 def extract_audio(src: str, dst_wav: str) -> float:
     """Extract 16 kHz mono 16-bit wav from any media file. Returns duration in seconds.
 
+    Raises NoAudioTrackError (a ValueError) when the file has no audio stream; without this
+    check ffmpeg fails with "Output file does not contain any stream".
+
     Written to a temporary file first and renamed, so an interrupted run never leaves a
     half-written wav that a later run would trust.
     """
+    if not probe(src)["has_audio"]:
+        raise NoAudioTrackError()
     tmp = dst_wav + ".tmp"
     try:
         _run(["ffmpeg", "-y", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000",
@@ -48,7 +63,7 @@ def _parse_rate(text: str | None) -> float:
 
 
 def probe(src: str) -> dict:
-    """Return fps, width, height, duration (s) and has_video for a media file."""
+    """Return fps, width, height, duration (s), has_video and has_audio for a media file."""
     out = _run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", src])
     info = json.loads(out)
     video = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"
@@ -60,6 +75,7 @@ def probe(src: str) -> dict:
         "fps": 0.0, "width": 0, "height": 0,
         "duration": float(duration) if duration is not None else 0.0,
         "has_video": video is not None,
+        "has_audio": any(s.get("codec_type") == "audio" for s in info.get("streams", [])),
     }
     if video is not None:
         fps = _parse_rate(video.get("avg_frame_rate")) or _parse_rate(video.get("r_frame_rate"))

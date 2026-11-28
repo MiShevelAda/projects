@@ -5,6 +5,14 @@ Used by the tests and scripts/eval_synthetic.py. Nothing here comes from a real 
 Noise model: each signal is a constant per-person level plus AR(1) noise (phi = 0.5), which is
 closer to tracker jitter than independent noise because neighbouring frames move together.
 Injected events are sized in units of the signal's own noise SD, so "amp 8" means 8 SD.
+
+`make_face_series(..., noise="heavy")` is the harder model added after the real clip
+calibration (2026-11-27): AR(1) with phi 0.85 and Student t (3 df) innovations, scaled so the
+robust SD (1.4826 * MAD) is `noise_sd`. Real blendshapes looked like that: heavy tailed and slow
+to settle. `noise="heavy_bursts"` adds brief movements that are NOT events (about 3 per minute
+per AU, 0.1 to 1.0 s, 3 to 15 robust SD), a guess at habit movements. Most bursts are as large as
+the injected events, so no threshold can separate them: it is a stress case, reported in
+docs/EVAL.md, not a target. The default stays "ar1" so the older tests keep their meaning.
 """
 from __future__ import annotations
 
@@ -24,6 +32,11 @@ from sixthai.types import (
 )
 
 AR_PHI = 0.5
+HEAVY_PHI = 0.85
+HEAVY_DF = 3.0
+BURSTS_PER_MIN = 3.0
+BURST_DUR_S = (0.1, 1.0)
+BURST_AMP_SD = (3.0, 15.0)
 
 
 @dataclass
@@ -61,6 +74,34 @@ def ar1(n: int, sd: float, rng: np.random.Generator, phi: float = AR_PHI) -> np.
     return x
 
 
+def heavy_noise(n: int, sd: float, rng: np.random.Generator) -> np.ndarray:
+    """AR(1) noise with Student t innovations, scaled so 1.4826 * MAD equals `sd`."""
+    if n == 0:
+        return np.zeros(0)
+    e = rng.standard_t(HEAVY_DF, n)
+    x = np.empty(n)
+    x[0] = e[0]
+    for i in range(1, n):
+        x[i] = HEAVY_PHI * x[i - 1] + e[i]
+    x -= np.median(x)
+    return x * sd / (1.4826 * float(np.median(np.abs(x))) + 1e-12)
+
+
+def _bursts(t: np.ndarray, sd: float, rng: np.random.Generator,
+            protect: np.ndarray) -> np.ndarray:
+    """Habit movements: brief raises that are not events. None inside `protect`."""
+    out = np.zeros_like(t)
+    duration = float(t[-1]) if t.size else 0.0
+    for _ in range(rng.poisson(BURSTS_PER_MIN * duration / 60.0)):
+        t0 = rng.uniform(0, duration)
+        dur = rng.uniform(*BURST_DUR_S)
+        env = _envelope(t, t0, dur, "micro")
+        if np.any(protect & (env > 0)):
+            continue
+        out += rng.uniform(*BURST_AMP_SD) * sd * env
+    return out
+
+
 def _envelope(t: np.ndarray, t0: float, dur: float, shape: str) -> np.ndarray:
     env = np.zeros_like(t)
     if shape == "micro":
@@ -89,18 +130,26 @@ def make_face_series(
     noise_sd: float = 0.02,
     dropout_rate_per_min: float = 2.0,
     box_h: float = 160.0,
+    noise: str = "ar1",
 ) -> tuple[FaceSeries, list[Injected]]:
-    """A face track with AR(1) noise on every AU, random NaN dropouts, and injected events.
+    """A face track with noise on every AU, random NaN dropouts, and injected events.
 
-    Dropouts never overlap an injection (+-1 s), so recall measures the detector, not luck.
+    `noise` is "ar1" (Gaussian AR(1), phi 0.5), "heavy" or "heavy_bursts" (module docstring).
+    Dropouts and heavy-noise bursts never overlap an injection (+-1 s), so recall measures the
+    detector, not luck.
     """
+    if noise not in ("ar1", "heavy", "heavy_bursts"):
+        raise ValueError(f"unknown noise model {noise}")
     rng = np.random.default_rng(seed)
     n = round(duration * fps)
     t = np.arange(n) / fps
     au: dict[str, np.ndarray] = {}
     for k in AU_KEYS:
         level = rng.uniform(0.05, 0.25)
-        au[k] = level + ar1(n, noise_sd, rng)
+        if noise.startswith("heavy"):
+            au[k] = level + heavy_noise(n, noise_sd, rng)
+        else:
+            au[k] = level + ar1(n, noise_sd, rng)
     truth: list[Injected] = []
     protect = np.zeros(n, dtype=bool)
     for inj in injections:
@@ -111,6 +160,9 @@ def make_face_series(
         protect |= (t >= inj.t0 - 1.0) & (t <= inj.t0 + inj.dur + 1.0)
         truth.append(Injected("face", _expected_face_kind(inj), inj.t0, inj.t0 + inj.dur,
                               speaker, {"amp_sd": inj.amp_sd}))
+    if noise == "heavy_bursts":
+        for k in AU_KEYS:
+            au[k] = au[k] + _bursts(t, noise_sd, rng, protect)
     for k in AU_KEYS:
         au[k] = np.clip(au[k], 0.0, 1.0)
 

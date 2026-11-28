@@ -202,3 +202,72 @@ def test_variable_frame_rate_clip_uses_real_timestamps(tmp_path):
     assert np.abs(t - want).max() < 0.003
     assert np.all(np.diff(t) > 0)
     assert fps == pytest.approx(29 / want[-1], rel=0.02)
+
+
+# ---------------------------------------------------------------- real clip calibration 2026-11-27
+def test_au6_falls_back_to_eye_squint_when_cheek_squint_is_dead():
+    """On every real clip cheekSquint was exactly 0. AU6 = max(cheekSquint, eyeSquint) means."""
+    smile = {"mouthSmileLeft": 0.8, "mouthSmileRight": 0.8, "eyeSquintLeft": 0.4,
+             "eyeSquintRight": 0.3, "cheekSquintLeft": 0.0, "cheekSquintRight": 0.0}
+    au = blendshapes_to_au(smile)
+    assert au["AU6"] == pytest.approx(0.35) and au["AU7"] == pytest.approx(0.35)
+    assert blendshapes_to_au({"cheekSquintLeft": 0.6, "cheekSquintRight": 0.6,
+                              "eyeSquintLeft": 0.1, "eyeSquintRight": 0.1})["AU6"] == 0.6
+
+
+def test_blink_drops_the_vertical_gaze_term():
+    blink = {"eyeBlinkLeft": 0.9, "eyeBlinkRight": 0.9, "eyeLookDownLeft": 0.9,
+             "eyeLookDownRight": 0.9}
+    au = blendshapes_to_au(blink)
+    assert np.isnan(au["eye_v"]) and au["gaze_away"] == 0.0
+    open_eyes = {**blink, "eyeBlinkLeft": 0.1, "eyeBlinkRight": 0.1}
+    assert blendshapes_to_au(open_eyes)["eye_v"] == pytest.approx(-0.9)
+
+
+def test_relative_gaze_ignores_a_constant_pose_offset():
+    from sixthai.face import HEAD_DEADBAND_DEG, HEAD_FULL_DEG, relative_gaze
+
+    n = 100
+    zeros = np.zeros(n)
+    yaw = np.full(n, -14.0)          # camera beside the face: constant offset
+    pitch = np.full(n, 15.0)
+    g = relative_gaze(zeros, zeros, yaw, pitch)
+    assert np.allclose(g, 0.0)
+    yaw[50:60] += HEAD_DEADBAND_DEG + HEAD_FULL_DEG / 2   # a real turn away
+    g = relative_gaze(zeros, zeros, yaw, pitch)
+    assert g[55] == pytest.approx(0.5) and g[10] == 0.0
+    yaw[50:60] += 100
+    assert relative_gaze(zeros, zeros, yaw, pitch).max() == 1.0   # 0..1 scale
+    small = yaw.copy()
+    small[50:60] = -14.0 + HEAD_DEADBAND_DEG - 1                   # inside the deadband
+    assert relative_gaze(zeros, zeros, small, pitch).max() == 0.0
+
+
+def test_relative_gaze_nan_where_face_absent_and_eye_part_relative():
+    from sixthai.face import relative_gaze
+
+    eh = np.full(50, 0.2)
+    eh[:5] = np.nan
+    eh[20] = 0.7
+    g = relative_gaze(eh, np.full(50, np.nan), np.full(50, np.nan), np.full(50, np.nan))
+    assert np.isnan(g[:5]).all() and g[10] == 0.0 and g[20] == pytest.approx(0.5)
+
+
+def test_build_series_recomputes_gaze_relative_to_own_pose():
+    rows = []
+    for i in range(60):
+        au = blendshapes_to_au({})
+        au["box_cx"], au["box_cy"] = 0.5, 0.5
+        yaw = 40.0 if 30 <= i < 35 else 10.0     # usual pose is 10 degrees off camera
+        rows.append({0: {"au": au, "box_h": 200.0, "pose": (yaw, 15.0, 0.0)}})
+    (fs,) = build_series(rows, 25.0)
+    assert fs.au["gaze_away"][0] == 0.0 and fs.au["gaze_away"][32] > 0.8
+
+
+def test_isolated_one_frame_detection_is_dropped():
+    """noface_face.mov: one frame 'face' in blurred title text, 5 frames before the real face."""
+    rows = [{} for _ in range(90)] + [{0: _row(0.5, 0.4)}] + [{} for _ in range(5)]
+    rows += [{0: _row(0.5, 0.4)} for _ in range(72)]
+    (fs,) = build_series(rows, 25.0)
+    seen = np.flatnonzero(np.isfinite(fs.box_h))
+    assert seen.min() == 96 and seen.max() == 167

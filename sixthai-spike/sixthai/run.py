@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import llm, report
+from .audio import NoAudioTrackError
 from .types import BodySeries, Event, FaceSeries, Moment, Utterance, VoiceFeat, Word
 
 log = logging.getLogger("sixthai.run")
@@ -261,7 +262,7 @@ def run_phase2(src: Path, out: Path, counterpart: str, lang: str = "en",
         evs: list[Event] = []
         evs += events_mod.detect_voice_events(voice, utts, duration)
         if has_video:
-            evs += events_mod.detect_face_events(faces, spk_face, duration)
+            evs += events_mod.detect_face_events(faces, spk_face, duration, utterances=utts)
             evs += events_mod.detect_body_events(bodies, spk_face, duration)
         return evs
 
@@ -382,6 +383,9 @@ def main(argv: list[str] | None = None) -> int:
             allow_unsafe_out=a.allow_unsafe_out)
     except RunError as e:
         print(f"Stopped: {e}", file=sys.stderr)
+        return 2
+    except NoAudioTrackError as e:
+        print(str(e), file=sys.stderr)
         return 2
     return 0
 

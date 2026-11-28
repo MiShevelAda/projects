@@ -1,5 +1,7 @@
 """Detector tests on synthetic data. Targets: recall >= 95% on injected events, false positive
 rate <= 5% per detector on noise-only data. docs/EVAL.md has the larger run."""
+import itertools
+
 import numpy as np
 import pytest
 
@@ -297,3 +299,108 @@ def test_body_events_need_visible_shoulders():
     bs.torso_size[(bs.t > 55) & (bs.t < 100)] = np.nan      # head-and-shoulders crop
     ev = detect_body_events([bs], MAP)
     assert not [e for e in ev if 55 < e.start < 100], ev
+
+
+# ---------------------------------------------------------------- real clip calibration 2026-11-27
+HEAVY_RECALL_MIN = 0.90
+
+
+def test_helper_keys_never_make_events():
+    fs, _ = make_face_series(120, 25, [], seed=3, dropout_rate_per_min=0)
+    for k in ("box_cx", "box_cy", "jaw_open", "eye_h"):
+        x = np.full(fs.t.size, 0.3)
+        x[1500:1505] = 0.9                       # a clean 0.2 s spike
+        fs.au[k] = x
+    kinds = {e.details["au"] for e in detect_face_events([fs], MAP, guard=False)}
+    assert not kinds & {"box_cx", "box_cy", "jaw_open", "eye_h"}
+
+
+def test_micro_threshold_is_spec_value_on_gaussian_and_short_series():
+    from sixthai.events import MICRO_Z, micro_threshold
+
+    rng = np.random.default_rng(0)
+    assert micro_threshold(rng.normal(size=20_000)) == pytest.approx(MICRO_Z, abs=0.25)
+    assert micro_threshold(rng.standard_t(2, size=500) * 10) == MICRO_Z   # too short to judge
+    assert micro_threshold(rng.standard_t(2, size=20_000)) > MICRO_Z + 1
+
+
+def test_refractory_and_budget_keep_the_strongest():
+    from sixthai.events import MAX_PER_MIN
+
+    # 12 brief raises of AU4 in 60 s, two of them 0.5 s apart.
+    inj = [FaceInjection("AU4", 5.0 + 4.5 * k, 0.2, 8.0 + 0.1 * k) for k in range(12)]
+    inj.append(FaceInjection("AU4", 5.0 + 4.5 * 11 + 0.7, 0.2, 12.0))
+    fs, _ = make_face_series(60, 25, inj, seed=21, dropout_rate_per_min=0)
+    off = [e for e in detect_face_events([fs], MAP, guard=False) if e.kind == "AU4_micro"]
+    on = [e for e in detect_face_events([fs], MAP) if e.kind == "AU4_micro"]
+    assert len(off) >= 12
+    assert len(on) == round(MAX_PER_MIN)
+    assert max(e.peak_z for e in on) == pytest.approx(max(e.peak_z for e in off))
+    on.sort(key=lambda e: e.start)
+    assert all(b.start - a.end >= 1.0 for a, b in itertools.pairwise(on))
+
+
+def test_speech_guard_blocks_mouth_cues_only_while_talking():
+    inj = [FaceInjection("AU15", 30.0, 0.2, 10.0), FaceInjection("AU4", 32.0, 0.2, 10.0),
+           FaceInjection("AU15", 80.0, 0.2, 10.0)]
+    fs, _ = make_face_series(120, 25, inj, seed=22, dropout_rate_per_min=0)
+    rng = np.random.default_rng(1)
+    jaw = np.full(fs.t.size, 0.05) + rng.normal(0, 0.005, fs.t.size)
+    talk = (fs.t > 20) & (fs.t < 40)
+    jaw[talk] += 0.15 * (1 + np.sin(2 * np.pi * 4 * fs.t[talk]))   # 4 Hz articulation
+    fs.au["jaw_open"] = jaw
+    ev = detect_face_events([fs], MAP)
+    au15 = [e for e in ev if e.kind == "AU15_micro"]
+    assert [round(e.start) for e in au15] == [80]          # the one while talking is dropped
+    assert [e for e in ev if e.kind == "AU4_micro" and abs(e.start - 32) < 0.5]
+    assert len([e for e in detect_face_events([fs], MAP, speech_guard=False)
+                if e.kind == "AU15_micro"]) == 2
+    # The transcript can mark talking too, even without jaw data.
+    from sixthai.types import Utterance
+
+    del fs.au["jaw_open"]
+    utt = [Utterance(0, "S2", 78.0, 82.0, "yes that works")]
+    assert [round(e.start) for e in detect_face_events([fs], MAP, utterances=utt)
+            if e.kind == "AU15_micro"] == [30]
+
+
+def test_face_recall_and_fp_on_heavy_tailed_noise():
+    """The harder noise model (Student t, phi 0.85). Targets from DECISIONS.md 2026-11-27."""
+    rng = np.random.default_rng(10)
+    hits = total = 0
+    for seed in range(8):
+        fs, truth = make_face_series(300, 25, random_face_plan(300, rng), 300 + seed,
+                                     noise="heavy")
+        h, n, _ = match_recall(truth, detect_face_events([fs], MAP))
+        hits, total = hits + h, total + n
+    assert hits / total >= HEAVY_RECALL_MIN
+    counts: dict[str, int] = {}
+    windows = 0
+    for seed in range(8):
+        fs, _ = make_face_series(600, 25, [], 800 + seed, noise="heavy")
+        c, n = window_fp_counts(detect_face_events([fs], MAP), 600)
+        windows += n
+        for k, v in c.items():
+            counts[k] = counts.get(k, 0) + v
+    per = {k: v / windows for k, v in counts.items() if not k.startswith("channel:")}
+    assert max(per.values()) <= FP_MAX, per
+
+
+def test_old_detector_fails_on_heavy_tailed_noise():
+    """Guards the claim in docs/EVAL.md that the old detector's FP explodes on this model."""
+    fs, _ = make_face_series(600, 25, [], 800, noise="heavy")
+    c, n = window_fp_counts(detect_face_events([fs], MAP, guard=False), 600)
+    assert c["channel:face"] / n > 0.5
+
+
+def test_divergence_fraction():
+    from sixthai.events import face_divergence_fraction
+    from sixthai.types import Event
+
+    ev = [Event("face", "AU4_micro", 1.0, 1.2, 5, "S2", True),
+          Event("face", "AU7_micro", 6.0, 6.2, 5, "S2", False),
+          Event("face", "AU15_micro", 21.0, 21.2, 5, "S1", True)]
+    assert face_divergence_fraction(ev, "S2", 20.0) == 0.25
+    assert face_divergence_fraction(ev, "S2", 22.4) == 0.25      # 2.4 s tail is not a window
+    assert face_divergence_fraction(ev, "S2", 22.5) == 0.2
+    assert face_divergence_fraction([], "S2", 2.0) is None

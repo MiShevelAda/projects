@@ -2,7 +2,8 @@
 
     python scripts/eval_synthetic.py [--seeds 20]
 
-Targets: recall >= 95% on injected events, false positive rate <= 5% per detector on noise.
+Targets: recall >= 95% on injected events, false positive rate <= 5% per detector on noise
+(Gaussian AR(1) noise); on the heavier tailed model, face recall >= 90% and FP <= 5% (25 fps).
 Synthetic data only; this says the code does what the SPEC says, not that the SPEC is right.
 """
 from __future__ import annotations
@@ -36,6 +37,7 @@ from sixthai.synth import (
 )
 
 RECALL_MIN, FP_MAX = 0.95, 0.05
+HEAVY_RECALL_MIN = 0.90   # DECISIONS.md, 2026-11-27: on the heavy noise model
 
 
 def pct(a: float, b: float) -> str:
@@ -87,7 +89,9 @@ def main() -> int:
 
     # ------------------------------------------------ sensitivity: where recall breaks
     out += ["", "## Sensitivity: micro event recall by size (AU4, 25 fps)", "",
-            "Not a target. Shows where the detector stops seeing a brief raise.", "",
+            ("Not a target. Shows where the detector stops seeing a brief raise. Run WITHOUT the "
+             "per-AU guard (`guard=False`): 25 raises of one AU in 4.5 min is far above the "
+             "rate the guard lets through, which the next table measures."), "",
             "| amplitude (noise SD) | 0.08 s | 0.12 s | 0.24 s | 0.40 s |", "|---|---|---|---|---|"]
     for amp in (3.0, 4.0, 5.0, 6.0, 8.0):
         cells = []
@@ -97,10 +101,29 @@ def main() -> int:
                 plan = [FaceInjection("AU4", 10.0 + 10 * k + rng.uniform(0, 2), dur, amp)
                         for k in range(25)]
                 fs, tr = make_face_series(270, 25, plan, 50_000 + s)
-                h, n, _ = match_recall(tr, E.detect_face_events([fs], {"S2": 0}))
+                h, n, _ = match_recall(tr, E.detect_face_events([fs], {"S2": 0}, guard=False))
                 hit, tot = hit + h, tot + n
             cells.append(pct(hit, tot))
         out.append(f"| {amp:.0f} | " + " | ".join(cells) + " |")
+
+    out += ["", "## Cost of the per-AU guard: recall by how often one AU fires (AU4, 25 fps)", "",
+            ("Not a target. 8 SD, 0.24 s raises of AU4 at a steady rate over 300 s of Gaussian "
+             "noise, with and without the guard. The guard reads an AU that fires often as this "
+             "person's habit and keeps only its strongest raises."), "",
+            "| raises per minute | without guard | with guard |", "|---|---|---|"]
+    for per_min in (0.5, 1.0, 2.0, 4.0, 6.0):
+        cells = []
+        for guard in (False, True):
+            hit = tot = 0
+            for s in range(S):
+                gap = 60.0 / per_min
+                plan = [FaceInjection("AU4", 5.0 + gap * k + rng.uniform(0, 1), 0.24, 8.0)
+                        for k in range(int(290 / gap))]
+                fs, tr = make_face_series(300, 25, plan, 55_000 + s)
+                h, n, _ = match_recall(tr, E.detect_face_events([fs], {"S2": 0}, guard=guard))
+                hit, tot = hit + h, tot + n
+            cells.append(pct(hit, tot))
+        out.append(f"| {per_min:g} | " + " | ".join(cells) + " |")
 
     # ------------------------------------------------ false positives on noise
     out += ["", "## False positives on noise-only data", "",
@@ -169,6 +192,47 @@ def main() -> int:
             raw_n += len(pairs)
     out.append(f"| voice | latency_up on raw seconds, z >= 2 (not used) | "
                f"{pct(raw_hits, raw_n)} | <= 5% |")
+
+    # ------------------------------------------------ heavier tailed noise (2026-11-27)
+    out += ["", "## Face detectors on heavier tailed noise", "",
+            ("Noise models: `ar1` is the model above (Gaussian AR(1), phi 0.5). `heavy` is AR(1) "
+             "with phi 0.85 and Student t (3 df) innovations, scaled to the same robust SD. "
+             "`heavy_bursts` adds about 3 brief non-event movements per minute per AU, 3 to 15 "
+             "SD (a stress case, not a target). Detector `old` is the face detector before "
+             "2026-11-27 (`guard=False`); `new` has the per-AU guard. Recall uses the same "
+             f"injection plans as above ({S} series x 300 s); false positives are the worst "
+             f"single detector and the whole face channel, share of 6 s windows ({S} x 600 s)."),
+            "", "| noise | fps | detector | recall | worst detector FP | face channel FP | target |",
+            "|---|---|---|---|---|---|---|"]
+    for noise, fps in (("ar1", 25), ("heavy", 25), ("heavy", 30), ("heavy_bursts", 25)):
+        for label, guard in (("old", False), ("new", True)):
+            prng = np.random.default_rng(7_000)
+            h_all = t_all = 0
+            for s in range(S):
+                fs, tr = make_face_series(300, fps, random_face_plan(300, prng), 60_000 + s,
+                                          noise=noise)
+                h, n, _ = match_recall(tr, E.detect_face_events([fs], {"S2": 0}, guard=guard))
+                h_all, t_all = h_all + h, t_all + n
+            agg: dict[str, int] = defaultdict(int)
+            nw = 0
+            for s in range(S):
+                fs, _ = make_face_series(600, fps, [], 70_000 + s, noise=noise)
+                c, n = window_fp_counts(E.detect_face_events([fs], {"S2": 0}, guard=guard), 600)
+                nw += n
+                for k, v in c.items():
+                    agg[k] += v
+            worst = max(((v, k) for k, v in agg.items() if not k.startswith("channel:")),
+                        default=(0, "none"))
+            target = ""
+            if noise == "heavy" and fps == 25 and guard:
+                target = "recall >= 90%, FP <= 5%"
+                if h_all / t_all < HEAVY_RECALL_MIN:
+                    fail.append(f"heavy recall {h_all / t_all:.3f}")
+                if worst[0] / nw > FP_MAX:
+                    fail.append(f"heavy {worst[1]} FP {worst[0] / nw:.3f}")
+            out.append(f"| {noise} | {fps} | {label} | {pct(h_all, t_all)} | "
+                       f"{pct(worst[0], nw)} ({worst[1]}) | "
+                       f"{pct(agg.get('channel:face', 0), nw)} | {target} |")
 
     # ------------------------------------------------ fusion end to end
     out += ["", "## Fusion, end to end", "",

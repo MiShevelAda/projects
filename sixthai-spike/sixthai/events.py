@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from sixthai.baseline import MIN_BASELINE_N_UTT, baseline_mask, robust_z
-from sixthai.types import BodySeries, Event, FaceSeries, Utterance, VoiceFeat
+from sixthai.types import AU_KEYS, BodySeries, Event, FaceSeries, Utterance, VoiceFeat
 
 # ---------------------------------------------------------------- face (SPEC values)
 MICRO_Z = 3.0            # SPEC: AU z >= 3.0
@@ -38,6 +38,34 @@ NEGATIVE_AUS: dict[str, float] = {
 }
 CONTEXT_AUS = ("AU1", "AU2", "AU7")   # reported, never counted as divergence
 WEAK_WEIGHT = 0.5                      # SPEC: AU12 without AU6 = weak (0.5)
+
+# Per-call, per-AU guard (real clip calibration 2026-11-27, docs/EVAL.md and DECISIONS.md).
+# Real blendshape noise is heavy tailed and autocorrelated, so z >= 3 is crossed far more often
+# than on Gaussian noise. Three parts:
+# (1) Tail-scaled micro threshold. The SPEC's z 3.0 sits TAIL_RATIO times above the GUARD_PCTL
+#     percentile of z on Gaussian noise. Each AU gets the same distance above its OWN percentile
+#     in this call: max(MICRO_Z, TAIL_RATIO * own percentile). On Gaussian noise that is 3.0, so
+#     nothing changes there; on a heavy tailed AU the threshold rises. Shifts are not scaled.
+# (2) Refractory: of two events of the same AU closer than REFRACTORY_S, the weaker is dropped.
+# (3) Budget: at most MAX_PER_MIN events per AU per minute of visible face (at least 1), the
+#     strongest kept.
+GUARD_PCTL = 99.7
+GAUSS_PCTL_Z = 2.748      # the 99.7th percentile of a standard normal
+TAIL_RATIO = MICRO_Z / GAUSS_PCTL_Z
+# The percentile is estimated only when its tail holds at least this many frames (about 3334
+# frames, 2.2 min at 25 fps). On a short clip the 99.7th percentile IS the clip's own biggest
+# movement, so the scaled threshold could never be reached and micro events would vanish.
+TAIL_MIN_FRAMES = 10
+REFRACTORY_S = 1.0
+MAX_PER_MIN = 3.0
+
+# Speech guard. Mouth AU proxies move with articulation and laughter, so while the person's own
+# mouth is busy (jaw_open moving, or their own utterance when the transcript is given), mouth AUs
+# make no events. Upper face cues (AU4, AU9, gaze_away) are unaffected.
+MOUTH_AUS = ("AU12", "AU12_asym", "AU14", "AU15", "AU23_24")
+JAW_WIN_S = 1.0          # rolling window for jaw movement
+JAW_SD_MIN = 0.04        # rolling SD of jaw_open (blendshape units) that counts as talking
+SPEECH_PAD_S = 0.3       # widened by this on both sides
 
 # ---------------------------------------------------------------- voice
 # SPEC values are pitch z <= -1.5 or >= 2, rate z <= -1.5, latency z >= 2. On noise-only
@@ -142,9 +170,10 @@ def _au_z(fs: FaceSeries, key: str, call_duration: float | None) -> np.ndarray:
     return robust_z(vals, fs.t, call_duration, scale_floor=AU_SCALE_FLOOR)
 
 
-def _micro_runs(z: np.ndarray, t: np.ndarray, dt: float) -> list[tuple[int, int]]:
+def _micro_runs(z: np.ndarray, t: np.ndarray, dt: float, thr: float = MICRO_Z
+                ) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
-    above = np.isfinite(z) & (z >= MICRO_Z)
+    above = np.isfinite(z) & (z >= thr)
     n = z.size
     for i0, i1 in _runs(above):
         if i1 - i0 + 1 < MICRO_MIN_FRAMES:
@@ -186,14 +215,74 @@ def _au12_kind(au6z: np.ndarray, i0: int, i1: int, suffix: str) -> tuple[str, bo
     return f"AU12_no_AU6{suffix}", True, WEAK_WEIGHT
 
 
+def speaking_mask(
+    fs: FaceSeries, spans: Sequence[tuple[float, float]] = ()
+) -> np.ndarray:
+    """True on frames where this person's mouth is busy talking (or laughing).
+
+    From jaw movement: rolling SD of jaw_open over JAW_WIN_S at or above JAW_SD_MIN. Plus any
+    `spans` (start, end) given, such as the person's own utterances. Widened by SPEECH_PAD_S.
+    """
+    t = np.asarray(fs.t, dtype=float)
+    busy = np.zeros(t.size, dtype=bool)
+    jaw = fs.au.get("jaw_open")
+    if jaw is not None and jaw.size == t.size:
+        j = np.asarray(jaw, dtype=float)
+        m1 = rolling_mean_time(t, j, JAW_WIN_S, 0.5, fs.fps)
+        m2 = rolling_mean_time(t, j * j, JAW_WIN_S, 0.5, fs.fps)
+        sd = np.sqrt(np.maximum(m2 - m1 * m1, 0.0))
+        busy |= np.isfinite(sd) & (sd >= JAW_SD_MIN)
+    for a, b in spans:
+        busy |= (t >= a) & (t <= b)
+    if not busy.any():
+        return busy
+    out = busy.copy()
+    for i0, i1 in _runs(busy):
+        out |= (t >= t[i0] - SPEECH_PAD_S) & (t <= t[i1] + SPEECH_PAD_S)
+    return out
+
+
+def micro_threshold(z: np.ndarray) -> float:
+    """Micro event threshold for this AU in this call: max(MICRO_Z, TAIL_RATIO * the AU's own
+    GUARD_PCTL percentile of z). Equals MICRO_Z on Gaussian noise (see the constants), and
+    on a series too short for the tail to hold TAIL_MIN_FRAMES frames."""
+    fz = z[np.isfinite(z)]
+    if fz.size * (1.0 - GUARD_PCTL / 100.0) < TAIL_MIN_FRAMES:
+        return MICRO_Z
+    return max(MICRO_Z, TAIL_RATIO * float(np.percentile(fz, GUARD_PCTL)))
+
+
+def _guard(cands: list[Event], minutes: float) -> list[Event]:
+    """Refractory period and per-minute budget for one AU. Shifts are kept before micro events
+    (a held change is the stronger observation, and a shift's peak is a 3 s mean, not a frame z,
+    so the two peaks are not comparable); within each, the higher peak first."""
+    budget = max(1, int(MAX_PER_MIN * minutes + 0.5))
+    kept: list[Event] = []
+    for ev in sorted(cands, key=lambda e: (not e.kind.endswith("_shift"), -e.peak_z)):
+        if len(kept) >= budget:
+            break
+        if any(ev.start < k.end + REFRACTORY_S and k.start < ev.end + REFRACTORY_S
+               for k in kept):
+            continue
+        kept.append(ev)
+    return kept
+
+
 def detect_face_events(
     faces: Iterable[FaceSeries],
     speaker_face_map: Mapping[str, int],
     call_duration: float | None = None,
+    utterances: Sequence[Utterance] | None = None,
+    guard: bool = True,
+    speech_guard: bool = True,
 ) -> list[Event]:
     """Micro events (<= 0.5 s spikes) and macro shifts (3 s mean) per AU, per face.
 
-    Faces not in `speaker_face_map` are labelled "face<id>" so they never match a speaker.
+    Only AU_KEYS make events; helper keys (jaw_open, box_cx, ...) never do. Faces not in
+    `speaker_face_map` are labelled "face<id>" so they never match a speaker. `utterances`, when
+    given, add the mapped speaker's own speech to the speech guard. `guard=False` turns off the
+    per-AU guard and the speech guard (the detector as it was before 2026-11-27);
+    `speech_guard=False` turns off only the speech guard. Both are for evaluation.
     """
     inv = _face_to_speaker(speaker_face_map)
     events: list[Event] = []
@@ -203,21 +292,56 @@ def detect_face_events(
             continue
         dt = _frame_dt(t, fs.fps)
         spk = _label(fs.face_id, inv)
-        zs = {k: _au_z(fs, k, call_duration) for k in fs.au}
+        zs = {k: _au_z(fs, k, call_duration) for k in AU_KEYS if k in fs.au}
         au6z = zs.get("AU6", np.full(t.size, np.nan))
+        visible = np.isfinite(np.asarray(fs.box_h, dtype=float))
+        minutes = float(visible.sum()) * dt / 60.0
+        busy = np.zeros(t.size, dtype=bool)
+        if guard and speech_guard:
+            spans = [(u.start, u.end) for u in (utterances or ()) if u.speaker == spk]
+            busy = speaking_mask(fs, spans)
         for key, z in zs.items():
             if key == "AU6" or not np.any(np.isfinite(z)):
                 continue
+            if busy.any() and key in MOUTH_AUS:
+                z = np.where(busy, np.nan, z)
+                if not np.any(np.isfinite(z)):
+                    continue
             runs, rm = _macro_runs(z, t, fs.fps)
-            for i0, i1 in runs:
-                events.append(_face_event(key, rm, t, dt, i0, i1, "_shift", spk, au6z, fs))
+            cands = [_face_event(key, rm, t, dt, i0, i1, "_shift", spk, au6z, fs)
+                     for i0, i1 in runs]
             held = [(t[a], t[b] + dt) for a, b in runs]
-            for i0, i1 in _micro_runs(z, t, dt):
+            thr = micro_threshold(z) if guard else MICRO_Z
+            for i0, i1 in _micro_runs(z, t, dt, thr):
                 if any(h0 <= t[i0] and t[i1] <= h1 for h0, h1 in held):
                     continue  # already covered by the shift of the same AU
-                events.append(_face_event(key, z, t, dt, i0, i1, "_micro", spk, au6z, fs))
+                cands.append(_face_event(key, z, t, dt, i0, i1, "_micro", spk, au6z, fs))
+            events += _guard(cands, minutes) if guard else cands
     events.sort(key=lambda e: (e.start, e.kind))
     return events
+
+
+def face_divergence_fraction(
+    events: Iterable[Event], speaker: str, duration: float, window_s: float = 5.0,
+    face: FaceSeries | None = None, min_visible: float = 0.5,
+) -> float | None:
+    """Share of `window_s` windows tiling [0, duration) that hold a negative-leaning face event
+    of `speaker`. A last partial window counts if it is at least half a window long. With
+    `face`, only windows where the face is seen in at least `min_visible` of frames count.
+    None when no window counts."""
+    n = int(duration // window_s) + (1 if duration % window_s >= window_s / 2 else 0)
+    evs = [e for e in events if e.channel == "face" and e.negative_leaning
+           and e.speaker == speaker]
+    hit = total = 0
+    for k in range(n):
+        w0, w1 = k * window_s, min((k + 1) * window_s, duration)
+        if face is not None:
+            m = (face.t >= w0) & (face.t < w1)
+            if not m.any() or np.isfinite(face.box_h[m]).mean() < min_visible:
+                continue
+        total += 1
+        hit += any(e.start < w1 and e.end > w0 for e in evs)
+    return hit / total if total else None
 
 
 def _face_event(
